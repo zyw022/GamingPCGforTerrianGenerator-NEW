@@ -15,9 +15,11 @@ root = None                # 主窗口对象，整个GUI的根容器
 image_label = None         # 左侧面板中显示原始图片的标签组件
 image_canvas = None        # 左侧面板的画布对象（支持绘制）
 result_label = None        # 右侧面板中显示处理结果的标签组件
+result_canvas = None       # 右侧面板的画布对象（显示结果）
 info_label = None          # 显示图片信息（如尺寸）的标签组件
 process_btn = None         # "开始生成"按钮组件
 save_btn = None            # "保存结果"按钮组件
+save_base_btn = None       # "保存底图"按钮组件
 draw_btn = None            # "绘制河流"按钮组件
 naturalize_var = None      # 河岸自然化开关的布尔变量（True/False）
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
@@ -44,25 +46,33 @@ def create_main_window():
     # 初始化河岸处理器
     bank_processor = RiverBankProcessor()    #初始化河岸处理器
     
-    # 创建主框架
-    main_frame = tk.Frame(root, bg='#f0f0f0')    #创建一个主框架
-    main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)    #将主框架放置在主窗口中
+    # 创建可拖动的分隔面板（PanedWindow）
+    paned_window = tk.PanedWindow(
+        root, 
+        orient=tk.HORIZONTAL,  # 横向分隔
+        bg='#f0f0f0',
+        sashwidth=8,           # 分隔条宽度
+        sashrelief=tk.RAISED,  # 分隔条样式
+        showhandle=True        # 显示拖动手柄
+    )
+    paned_window.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
     
     # 创建左右两个面板
-    create_left_panel(main_frame)    #创建左侧面板
-    create_right_panel(main_frame)    #创建右侧面板
+    create_left_panel(paned_window)    #创建左侧面板
+    create_right_panel(paned_window)   #创建右侧面板
 
 def create_left_panel(parent):
     """创建左侧面板（输入）"""
-    global image_label, image_canvas, info_label, process_btn, draw_btn
+    global image_label, image_canvas, info_label, process_btn, draw_btn, save_base_btn
     # image_label: 用于显示用户上传的原始图片
     # image_canvas: 支持绘制的画布对象
     # info_label: 用于显示图片的基本信息（如尺寸）
     # process_btn: 处理按钮，在图片上传后启用
     # draw_btn: 绘制河流按钮
+    # save_base_btn: 保存底图按钮
     
     left_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)    #创建一个左侧面板      
-    left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))    #将左侧面板放置在主框架中
+    parent.add(left_frame, minsize=300)    #将左侧面板添加到PanedWindow，最小宽度300像素
     
     # 顶部标题和按钮区域
     top_frame = tk.Frame(left_frame, bg='white')
@@ -132,43 +142,80 @@ def create_left_panel(parent):
     )
     upload_btn.pack(side=tk.LEFT)
     
-    # 图片显示区域 (16:9比例) - 支持绘制功能
-    image_frame = tk.Frame(left_frame, bg='#F5F5F5', relief='solid', bd=1)
-    image_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
-    
-    # 图片画布 - 支持绘制
+    # 图片显示区域与画布区域一致 (16:9比例，横向可拉伸)
     image_canvas = tk.Canvas(
-        image_frame, 
+        left_frame, 
         bg='#F5F5F5', 
         cursor='crosshair',
-        highlightthickness=0
+        highlightthickness=0,
+        relief='solid',
+        bd=1
     )
-    image_canvas.pack(fill=tk.BOTH, expand=True)
+    image_canvas.pack(fill=tk.X, padx=10, pady=(0, 10))
+    
+    # 绑定窗口大小改变事件，保持16:9比例
+    def maintain_aspect_ratio(event=None):
+        # 获取当前宽度
+        width = image_canvas.winfo_width()
+        # 计算16:9比例的高度
+        height = int(width * 9 / 16)
+        # 设置画布高度
+        image_canvas.config(height=height)
+    
+    image_canvas.bind("<Configure>", maintain_aspect_ratio)
     
     # 图片标签（初始显示）
     image_label = tk.Label(image_canvas, text="请选择一张图片或开始绘制河流", bg='#F5F5F5', fg='gray')
-    image_canvas.create_window(400, 200, window=image_label)
+    # 标签位置会随着画布大小动态调整
+    image_canvas.label_window = image_canvas.create_window(0, 0, window=image_label)
+    
+    # 更新标签位置到画布中心
+    def update_label_position(event=None):
+        width = image_canvas.winfo_width()
+        height = image_canvas.winfo_height()
+        image_canvas.coords(image_canvas.label_window, width//2, height//2)
+    
+    image_canvas.bind("<Configure>", lambda e: [maintain_aspect_ratio(e), update_label_position(e)], add="+")
     
     # 绑定绘制事件到画布
     image_canvas.bind("<Button-1>", canvas_start_drawing)
     image_canvas.bind("<B1-Motion>", canvas_draw_line)
     image_canvas.bind("<ButtonRelease-1>", canvas_stop_drawing)
     
-    # 图片信息
-    info_label = tk.Label(left_frame, text="", bg='white', fg='gray', font=('Arial', 10))
-    info_label.pack(pady=5)
+    # 图片下方区域
+    bottom_frame = tk.Frame(left_frame, bg='white')
+    bottom_frame.pack(fill=tk.X, padx=10, pady=5)
+    
+    # 保存底图按钮（左上角）
+    save_base_btn = tk.Button(
+        bottom_frame,
+        text="保存底图",
+        command=save_base_image,
+        font=('微软雅黑', 10),
+        bg='#9C27B0',
+        fg='white',
+        padx=15,
+        pady=3,
+        state=tk.NORMAL  # 一直启用
+    )
+    save_base_btn.pack(side=tk.LEFT)
+    
+    # 图片信息（右侧）
+    info_label = tk.Label(bottom_frame, text="", bg='white', fg='gray', font=('Arial', 10))
+    info_label.pack(side=tk.LEFT, padx=10)
 
 def create_right_panel(parent):
     """创建右侧面板（输出）"""
-    global result_label, process_btn, save_btn, naturalize_var, method_var
+    global result_label, result_canvas, process_btn, save_btn, naturalize_var, method_var
     # result_label: 用于显示处理后的结果图片
+    # result_canvas: 右侧面板的画布对象（显示结果）
     # process_btn: 处理按钮，点击后执行蓝色边界提取
     # save_btn: 保存按钮，处理完成后启用，用于保存结果
     # naturalize_var: 河岸自然化开关，控制是否启用河岸自然化处理
     # method_var: 河岸处理方法选择，决定使用哪种自然化算法
     
     right_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)
-    right_frame.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=(5, 0))
+    parent.add(right_frame, minsize=400)    #将右侧面板添加到PanedWindow，最小宽度400像素
     
     # 顶部标题和按钮区域
     top_frame = tk.Frame(right_frame, bg='white')
@@ -192,13 +239,39 @@ def create_right_panel(parent):
     )
     process_btn.pack(side=tk.RIGHT)
     
-    # 结果图片显示区域 (16:9比例)
-    result_frame = tk.Frame(right_frame, bg='#F5F5F5', relief='solid', bd=1)
-    result_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+    # 结果图片显示区域与画布区域一致 (16:9比例，横向可拉伸，与左侧相同)
+    result_canvas = tk.Canvas(
+        right_frame,
+        bg='#F5F5F5',
+        highlightthickness=0,
+        relief='solid',
+        bd=1
+    )
+    result_canvas.pack(fill=tk.X, padx=10, pady=(0, 10))
+    
+    # 绑定窗口大小改变事件，保持16:9比例
+    def maintain_result_aspect_ratio(event=None):
+        # 获取当前宽度
+        width = result_canvas.winfo_width()
+        # 计算16:9比例的高度
+        height = int(width * 9 / 16)
+        # 设置画布高度
+        result_canvas.config(height=height)
+    
+    result_canvas.bind("<Configure>", maintain_result_aspect_ratio)
     
     # 结果图片标签
-    result_label = tk.Label(result_frame, text="处理结果将显示在这里", bg='#F5F5F5', fg='gray')
-    result_label.pack(expand=True)
+    result_label = tk.Label(result_canvas, text="处理结果将显示在这里", bg='#F5F5F5', fg='gray')
+    # 标签位置会随着画布大小动态调整
+    result_canvas.label_window = result_canvas.create_window(0, 0, window=result_label)
+    
+    # 更新标签位置到画布中心
+    def update_result_label_position(event=None):
+        width = result_canvas.winfo_width()
+        height = result_canvas.winfo_height()
+        result_canvas.coords(result_canvas.label_window, width//2, height//2)
+    
+    result_canvas.bind("<Configure>", lambda e: [maintain_result_aspect_ratio(e), update_result_label_position(e)], add="+")
     
     # 河岸自然化设置区域
     naturalize_frame = tk.LabelFrame(right_frame, text="河岸自然化", bg='white', font=('微软雅黑', 10))
@@ -322,14 +395,19 @@ def display_image(image, label_widget, max_size=(400, 400)):
     label_widget.config(image=photo, text="")
     label_widget.image = photo  # 保持引用
 
-def display_image_on_canvas(image, canvas_widget, max_size=(800, 450)):
-    """在画布中显示图片"""
+def display_image_on_canvas(image, canvas_widget):
+    """在画布中显示图片（动态居中）"""
     # 清除画布
     canvas_widget.delete("all")
     
+    # 获取画布实际尺寸
+    canvas_widget.update()
+    canvas_width = canvas_widget.winfo_width()
+    canvas_height = canvas_widget.winfo_height()
+    
     # 调整图片大小以适应显示区域（放到最大）
     height, width = image.shape[:2]
-    ratio = min(max_size[0]/width, max_size[1]/height)
+    ratio = min(canvas_width/width, canvas_height/height)
     new_width = int(width * ratio)
     new_height = int(height * ratio)
     
@@ -343,16 +421,16 @@ def display_image_on_canvas(image, canvas_widget, max_size=(800, 450)):
     pil_image = Image.fromarray(rgb_image)
     photo = ImageTk.PhotoImage(pil_image)
     
-    # 在画布中央显示图片
-    canvas_widget.create_image(400, 225, image=photo, anchor=tk.CENTER)
+    # 在画布中央显示图片（动态居中）
+    canvas_widget.create_image(canvas_width//2, canvas_height//2, image=photo, anchor=tk.CENTER)
     canvas_widget.image = photo  # 保持引用
 
 def process_image():
     """处理图片，提取蓝色边界"""
-    global original_image, processed_image, result_label, save_btn, naturalize_var, method_var, bank_processor, is_drawing_mode
+    global original_image, processed_image, result_canvas, save_btn, naturalize_var, method_var, bank_processor, is_drawing_mode
     # original_image: 读取用户上传的原始图片
     # processed_image: 存储处理后的结果图片
-    # result_label: 更新显示处理结果
+    # result_canvas: 更新显示处理结果
     # save_btn: 处理完成后启用保存按钮
     # naturalize_var: 获取用户是否启用河岸自然化的选择
     # method_var: 获取用户选择的河岸处理方法
@@ -376,8 +454,8 @@ def process_image():
             original_image, naturalize_enabled, method
         )
         
-        # 显示结果
-        display_image(processed_image, result_label)
+        # 显示结果到画布
+        display_image_on_canvas(processed_image, result_canvas)
         
         # 启用保存按钮
         save_btn.config(state=tk.NORMAL)
@@ -547,6 +625,57 @@ def save_result():
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
+def save_base_image():
+    """保存底图（直接截取画框区域的内容）"""
+    global image_canvas
+    
+    # 检测画框中是否有内容
+    has_content = False
+    items = image_canvas.find_all()
+    for item in items:
+        item_type = image_canvas.type(item)
+        if item_type == "line" or item_type == "image":
+            has_content = True
+            break
+    
+    # 如果没有内容，提示用户
+    if not has_content:
+        messagebox.showwarning("提示", "画框中没有内容，请先导入图片或绘制河流")
+        return
+    
+    # 保存文件对话框
+    file_path = filedialog.asksaveasfilename(
+        title="保存底图",
+        defaultextension=".png",
+        filetypes=[
+            ("PNG文件", "*.png"),
+            ("JPEG文件", "*.jpg"),
+            ("BMP文件", "*.bmp"),
+            ("所有文件", "*.*")
+        ]
+    )
+    
+    if file_path:
+        try:
+            # 更新画布
+            image_canvas.update()
+            
+            # 定位左侧画框的位置
+            x = root.winfo_rootx() + image_canvas.winfo_x()
+            y = root.winfo_rooty() + image_canvas.winfo_y()
+            x1 = x + image_canvas.winfo_width()
+            y1 = y + image_canvas.winfo_height()
+            
+            # 截取画框区域的内容
+            from PIL import ImageGrab
+            screenshot = ImageGrab.grab(bbox=(x, y, x1, y1))
+            
+            # 保存图片
+            screenshot.save(file_path)
+            messagebox.showinfo("成功", f"底图已保存到: {file_path}")
+        except Exception as e:
+            messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
+
 def start_drawing_mode():
     """开始绘制模式"""
     global is_drawing_mode, image_canvas, image_label
@@ -557,10 +686,9 @@ def start_drawing_mode():
 
 def finish_drawing_mode():
     """完成绘制模式"""
-    global is_drawing_mode, original_image, process_btn, draw_btn
+    global is_drawing_mode, original_image, process_btn
     
     is_drawing_mode = False
- 
     
     # 获取画布内容并转换为图像
     image_canvas.update()
@@ -602,13 +730,21 @@ def canvas_draw_line(event):
     """在画布上绘制线条"""
     global is_drawing, last_x, last_y, current_brush_size
     if is_drawing and is_drawing_mode:
+        # 获取画布尺寸
+        canvas_width = image_canvas.winfo_width()
+        canvas_height = image_canvas.winfo_height()
+        
+        # 限制坐标在画布范围内
+        x = max(0, min(event.x, canvas_width))
+        y = max(0, min(event.y, canvas_height))
+        
         # 绘制黑色线条（画笔大小直接对应像素值，25-200范围）
         image_canvas.create_line(
-            last_x, last_y, event.x, event.y,
+            last_x, last_y, x, y,
             fill='black', width=current_brush_size, capstyle=tk.ROUND
         )
-        last_x = event.x
-        last_y = event.y
+        last_x = x
+        last_y = y
 
 def canvas_stop_drawing(event):
     """在画布上停止绘制"""
