@@ -21,7 +21,6 @@ process_btn = None         # "开始生成"按钮组件
 save_btn = None            # "保存结果"按钮组件
 save_base_btn = None       # "保存底图"按钮组件
 draw_btn = None            # "绘制河流"按钮组件
-naturalize_var = None      # 河岸自然化开关的布尔变量（True/False）
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
 
@@ -206,12 +205,11 @@ def create_left_panel(parent):
 
 def create_right_panel(parent):
     """创建右侧面板（输出）"""
-    global result_label, result_canvas, process_btn, save_btn, naturalize_var, method_var
+    global result_label, result_canvas, process_btn, save_btn, method_var
     # result_label: 用于显示处理后的结果图片
     # result_canvas: 右侧面板的画布对象（显示结果）
-    # process_btn: 处理按钮，点击后执行蓝色边界提取
+    # process_btn: 处理按钮，点击后执行黑色边界提取
     # save_btn: 保存按钮，处理完成后启用，用于保存结果
-    # naturalize_var: 河岸自然化开关，控制是否启用河岸自然化处理
     # method_var: 河岸处理方法选择，决定使用哪种自然化算法
     
     right_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)
@@ -225,9 +223,30 @@ def create_right_panel(parent):
     title_label = tk.Label(top_frame, text="处理结果", font=('微软雅黑', 16, 'bold'), bg='white')
     title_label.pack(side=tk.LEFT)
     
+    # 右侧按钮和选项区域
+    right_controls = tk.Frame(top_frame, bg='white')
+    right_controls.pack(side=tk.RIGHT)
+    
+    # 处理方法选择
+    method_frame = tk.Frame(right_controls, bg='white')
+    method_frame.pack(side=tk.LEFT, padx=(0, 10))
+    
+    tk.Label(method_frame, text="处理方法:", bg='white', font=('微软雅黑', 10)).pack(side=tk.LEFT, padx=(0, 5))
+    
+    method_var = tk.StringVar(value="mixed")
+    method_combo = ttk.Combobox(
+        method_frame, 
+        textvariable=method_var,
+        values=["noise", "smooth", "fractal", "erosion", "mixed"],
+        state="readonly",
+        width=12,
+        font=('微软雅黑', 9)
+    )
+    method_combo.pack(side=tk.LEFT)
+    
     # 处理按钮
     process_btn = tk.Button(
-        top_frame, 
+        right_controls, 
         text="开始生成", 
         command=process_image,
         font=('微软雅黑', 12),
@@ -237,7 +256,7 @@ def create_right_panel(parent):
         pady=5,
         state=tk.DISABLED
     )
-    process_btn.pack(side=tk.RIGHT)
+    process_btn.pack(side=tk.LEFT)
     
     # 结果图片显示区域与画布区域一致 (16:9比例，横向可拉伸，与左侧相同)
     result_canvas = tk.Canvas(
@@ -273,68 +292,23 @@ def create_right_panel(parent):
     
     result_canvas.bind("<Configure>", lambda e: [maintain_result_aspect_ratio(e), update_result_label_position(e)], add="+")
     
-    # 河岸自然化设置区域
-    naturalize_frame = tk.LabelFrame(right_frame, text="河岸自然化", bg='white', font=('微软雅黑', 10))
-    naturalize_frame.pack(fill=tk.X, padx=10, pady=5)
+    # 结果图片下方区域
+    result_bottom_frame = tk.Frame(right_frame, bg='white')
+    result_bottom_frame.pack(fill=tk.X, padx=10, pady=5)
     
-    # 自然化开关
-    naturalize_var = tk.BooleanVar(value=True)
-    naturalize_check = tk.Checkbutton(
-        naturalize_frame, 
-        text="启用河岸自然化", 
-        variable=naturalize_var,
-        bg='white',
-        font=('微软雅黑', 9)
-    )
-    naturalize_check.pack(anchor=tk.W, padx=5, pady=2)
-    
-    # 处理方法选择
-    method_frame = tk.Frame(naturalize_frame, bg='white')
-    method_frame.pack(fill=tk.X, padx=5, pady=2)
-    tk.Label(method_frame, text="处理方法:", bg='white', font=('微软雅黑', 9)).pack(side=tk.LEFT)
-    
-    method_var = tk.StringVar(value="mixed")
-    method_combo = ttk.Combobox(
-        method_frame, 
-        textvariable=method_var,
-        values=["noise", "smooth", "fractal", "erosion", "mixed"],
-        state="readonly",
-        width=10
-    )
-    method_combo.pack(side=tk.LEFT, padx=5)
-    
-    # 添加方法说明
-    method_labels = {
-        "noise": "噪声扰动",
-        "smooth": "贝塞尔平滑", 
-        "fractal": "分形细分",
-        "erosion": "侵蚀模拟",
-        "mixed": "混合方法"
-    }
-    
-    def update_method_label(event=None):
-        method = method_var.get()
-        if method in method_labels:
-            method_label.config(text=f"当前方法: {method_labels[method]}")
-    
-    method_combo.bind("<<ComboboxSelected>>", update_method_label)
-    
-    method_label = tk.Label(method_frame, text="当前方法: 混合方法", bg='white', font=('微软雅黑', 8), fg='gray')
-    method_label.pack(side=tk.LEFT, padx=5)
-    
-    # 保存按钮
+    # 保存结果按钮（左上角）
     save_btn = tk.Button(
-        right_frame, 
+        result_bottom_frame, 
         text="保存结果", 
         command=save_result,
-        font=('微软雅黑', 12),
+        font=('微软雅黑', 10),
         bg='#FF9800',
         fg='white',
-        padx=20,
-        pady=10,
+        padx=15,
+        pady=3,
         state=tk.DISABLED
     )
-    save_btn.pack(pady=10)
+    save_btn.pack(side=tk.LEFT)
 
 def upload_image():
     """上传图片"""
@@ -373,28 +347,6 @@ def upload_image():
         except Exception as e:
             messagebox.showerror("错误", f"读取图片时出错: {str(e)}")
 
-def display_image(image, label_widget, max_size=(400, 400)):
-    """在标签中显示图片"""
-    # 调整图片大小以适应显示区域
-    height, width = image.shape[:2]
-    ratio = min(max_size[0]/width, max_size[1]/height)
-    new_width = int(width * ratio)
-    new_height = int(height * ratio)
-    
-    # 调整图片大小
-    resized_image = cv2.resize(image, (new_width, new_height))
-    
-    # 转换颜色空间（BGR -> RGB）
-    rgb_image = cv2.cvtColor(resized_image, cv2.COLOR_BGR2RGB)
-    
-    # 转换为PIL图片
-    pil_image = Image.fromarray(rgb_image)
-    photo = ImageTk.PhotoImage(pil_image)
-    
-    # 更新标签
-    label_widget.config(image=photo, text="")
-    label_widget.image = photo  # 保持引用
-
 def display_image_on_canvas(image, canvas_widget):
     """在画布中显示图片（动态居中）"""
     # 清除画布
@@ -426,193 +378,46 @@ def display_image_on_canvas(image, canvas_widget):
     canvas_widget.image = photo  # 保持引用
 
 def process_image():
-    """处理图片，提取蓝色边界"""
-    global original_image, processed_image, result_canvas, save_btn, naturalize_var, method_var, bank_processor, is_drawing_mode
-    # original_image: 读取用户上传的原始图片
-    # processed_image: 存储处理后的结果图片
-    # result_canvas: 更新显示处理结果
-    # save_btn: 处理完成后启用保存按钮
-    # naturalize_var: 获取用户是否启用河岸自然化的选择
-    # method_var: 获取用户选择的河岸处理方法
-    # bank_processor: 使用河岸处理器执行自然化算法
+    """处理图片，提取黑色边界"""
+    global original_image, processed_image, result_canvas, save_btn, method_var, bank_processor, is_drawing_mode
     
-    # 如果正在绘制模式，自动结束绘制
-    if is_drawing_mode:
-        finish_drawing_mode()
+    # 调用picture_processor模块中的函数
+    from picture_processor import process_image as process_img
     
-    if original_image is None:
-        messagebox.showwarning("警告", "请先选择一张图片或绘制河流")
-        return
-    
-    try:
-        # 获取参数
-        naturalize_enabled = naturalize_var.get()
-        method = method_var.get()
-        
-        # 处理图片（使用默认参数）
-        processed_image = extract_black_boundaries_with_naturalization(
-            original_image, naturalize_enabled, method
-        )
-        
-        # 显示结果到画布
-        display_image_on_canvas(processed_image, result_canvas)
-        
-        # 启用保存按钮
-        save_btn.config(state=tk.NORMAL)
-        
-        messagebox.showinfo("成功", "黑色边界提取完成！")
-        
-    except Exception as e:
-        messagebox.showerror("错误", f"处理图片时出错: {str(e)}")
-
-def extract_black_boundaries_with_naturalization(image, naturalize_enabled=True, method='mixed'):
-    """提取黑色区域边界并可选地进行河岸自然化"""
-    # 转换为灰度图像
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    
-    # 定义黑色阈值（纯黑色或接近黑色）
-    # 使用较低的阈值来检测黑色区域
-    black_threshold = 50  # 像素值低于50的认为是黑色
-    _, black_mask = cv2.threshold(gray, black_threshold, 255, cv2.THRESH_BINARY_INV)
-    
-    # 形态学操作，去除噪声
-    kernel = np.ones((5,5), np.uint8)
-    black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
-    black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
-    
-    # 查找轮廓
-    contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
-    # 创建输出图像（黑色背景）
-    output_image = np.zeros_like(image)
-    
-    # 为每个黑色区域绘制边界
-    for contour in contours:
-        # 计算轮廓面积
-        area = cv2.contourArea(contour)
-        if area < 100:  # 使用固定的最小面积阈值
-            continue
-            
-        # 简化轮廓
-        epsilon = 0.02 * cv2.arcLength(contour, True)
-        approx = cv2.approxPolyDP(contour, epsilon, True)
-        
-        # 绘制轮廓
-        cv2.drawContours(output_image, [approx], -1, (0, 255, 0), 2)
-        
-        # 提取上下两条边界线
-        if len(approx) >= 4:
-            # 按y坐标排序轮廓点
-            sorted_points = sorted(approx.reshape(-1, 2), key=lambda x: x[1])
-            
-            # 提取上半部分和下半部分的点
-            mid_y = (sorted_points[0][1] + sorted_points[-1][1]) // 2
-            
-            upper_points = [p for p in sorted_points if p[1] <= mid_y]
-            lower_points = [p for p in sorted_points if p[1] > mid_y]
-            
-            # 处理河岸自然化
-            if naturalize_enabled and len(upper_points) >= 2 and len(lower_points) >= 2:
-                # 使用河岸处理器进行自然化
-                upper_points, lower_points = bank_processor.process_river_banks(
-                    np.array(upper_points), np.array(lower_points), method
-                )
-            
-            # 绘制上边界线
-            if len(upper_points) >= 2:
-                upper_points = np.array(upper_points)
-                upper_points = upper_points[upper_points[:, 0].argsort()]
-                for i in range(len(upper_points) - 1):
-                    cv2.line(output_image, tuple(upper_points[i]), tuple(upper_points[i+1]), (255, 0, 0), 3)
-            
-            # 绘制下边界线
-            if len(lower_points) >= 2:
-                lower_points = np.array(lower_points)
-                lower_points = lower_points[lower_points[:, 0].argsort()]
-                for i in range(len(lower_points) - 1):
-                    cv2.line(output_image, tuple(lower_points[i]), tuple(lower_points[i+1]), (0, 0, 255), 3)
-    
-    return output_image
-
-def extract_blue_boundaries(image, h_min_val, h_max_val, min_area_val):
-    """提取蓝色区域边界"""
-    # 转换到HSV颜色空间
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    
-    # 定义蓝色的HSV范围
-    lower_blue = np.array([h_min_val, 50, 50])
-    upper_blue = np.array([h_max_val, 255, 255])
-    
-    # 创建蓝色区域的掩码
-    blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
-    
-    # 形态学操作，去除噪声
-    kernel = np.ones((5,5), np.uint8)
-    blue_mask = cv2.morphologyEx(blue_mask, cv2.MORPH_CLOSE, kernel)
-    blue_mask = cv2.morphologyEx(blue_mask, cv2.MORPH_OPEN, kernel)
-    
-    # 查找轮廓
-    contours, _ = cv2.findContours(blue_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    
-    # 创建输出图像（黑色背景）
-    output_image = np.zeros_like(image)
-    
-    # 为每个蓝色区域绘制边界
-    for contour in contours:
-        # 计算轮廓面积
-        area = cv2.contourArea(contour)
-        if area < min_area_val:
-            continue
-            
-        # 简化轮廓
-        epsilon = 0.02 * cv2.arcLength(contour, True)
-        approx = cv2.approxPolyDP(contour, epsilon, True)
-        
-        # 绘制轮廓
-        cv2.drawContours(output_image, [approx], -1, (0, 255, 0), 2)
-        
-        # 提取上下两条边界线
-        if len(approx) >= 4:
-            # 按y坐标排序轮廓点
-            sorted_points = sorted(approx.reshape(-1, 2), key=lambda x: x[1])
-            
-            # 提取上半部分和下半部分的点
-            mid_y = (sorted_points[0][1] + sorted_points[-1][1]) // 2
-            
-            upper_points = [p for p in sorted_points if p[1] <= mid_y]
-            lower_points = [p for p in sorted_points if p[1] > mid_y]
-            
-            # 绘制上边界线
-            if len(upper_points) >= 2:
-                upper_points = np.array(upper_points)
-                upper_points = upper_points[upper_points[:, 0].argsort()]
-                for i in range(len(upper_points) - 1):
-                    cv2.line(output_image, tuple(upper_points[i]), tuple(upper_points[i+1]), (255, 0, 0), 3)
-            
-            # 绘制下边界线
-            if len(lower_points) >= 2:
-                lower_points = np.array(lower_points)
-                lower_points = lower_points[lower_points[:, 0].argsort()]
-                for i in range(len(lower_points) - 1):
-                    cv2.line(output_image, tuple(lower_points[i]), tuple(lower_points[i+1]), (0, 0, 255), 3)
-    
-    return output_image
+    processed_image = process_img(
+        original_image, 
+        result_canvas, 
+        save_btn, 
+        method_var, 
+        bank_processor, 
+        is_drawing_mode, 
+        finish_drawing_mode, 
+        display_image_on_canvas
+    )
 
 def save_result():
-    """保存处理结果"""
-    global processed_image
-    # processed_image: 获取处理后的图片数据，保存到用户指定的文件
+    """保存处理结果（使用屏幕截图方式）"""
+    global result_canvas
     
-    if processed_image is None:
-        messagebox.showwarning("警告", "没有可保存的结果")
+    # 检测结果画布中是否有内容
+    has_content = False
+    items = result_canvas.find_all()
+    for item in items:
+        item_type = result_canvas.type(item)
+        if item_type == "line" or item_type == "image":
+            has_content = True
+            break
+    
+    if not has_content:
+        messagebox.showwarning("警告", "没有可保存的结果，请先点击'开始生成'")
         return
     
     file_path = filedialog.asksaveasfilename(
         title="保存结果",
-        defaultextension=".jpg",
+        defaultextension=".png",
         filetypes=[
-            ("JPEG文件", "*.jpg"),
             ("PNG文件", "*.png"),
+            ("JPEG文件", "*.jpg"),
             ("BMP文件", "*.bmp"),
             ("所有文件", "*.*")
         ]
@@ -620,8 +425,25 @@ def save_result():
     
     if file_path:
         try:
-            cv2.imwrite(file_path, processed_image)
-            messagebox.showinfo("成功", f"结果已保存到: {file_path}")
+            # 更新所有组件
+            root.update_idletasks()
+            result_canvas.update()
+            
+            # 精确定位右侧画框的屏幕位置
+            x = result_canvas.winfo_rootx()
+            y = result_canvas.winfo_rooty()
+            x1 = x + result_canvas.winfo_width()
+            y1 = y + result_canvas.winfo_height()
+            
+            print(f"结果画布位置: ({x}, {y}) 到 ({x1}, {y1})")  # 调试信息
+            
+            # 截取画框区域的内容
+            from PIL import ImageGrab
+            screenshot = ImageGrab.grab(bbox=(x, y, x1, y1))
+            
+            # 保存图片
+            screenshot.save(file_path)
+            messagebox.showinfo("成功", f"结果已保存到: {file_path}\n尺寸: {screenshot.size}")
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
@@ -660,19 +482,62 @@ def save_base_image():
             # 更新画布
             image_canvas.update()
             
-            # 定位左侧画框的位置
-            x = root.winfo_rootx() + image_canvas.winfo_x()
-            y = root.winfo_rooty() + image_canvas.winfo_y()
-            x1 = x + image_canvas.winfo_width()
-            y1 = y + image_canvas.winfo_height()
+            # 获取画布尺寸
+            canvas_width = image_canvas.winfo_width()
+            canvas_height = image_canvas.winfo_height()
             
-            # 截取画框区域的内容
-            from PIL import ImageGrab
-            screenshot = ImageGrab.grab(bbox=(x, y, x1, y1))
+            # 创建白色背景图像
+            base_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
             
-            # 保存图片
-            screenshot.save(file_path)
-            messagebox.showinfo("成功", f"底图已保存到: {file_path}")
+            # 获取画布上的所有内容并重建
+            items = image_canvas.find_all()
+            has_lines = False
+            
+            for item in items:
+                item_type = image_canvas.type(item)
+                
+                # 处理线条
+                if item_type == "line":
+                    has_lines = True
+                    coords = image_canvas.coords(item)
+                    # 获取线条宽度
+                    width_str = image_canvas.itemcget(item, 'width')
+                    width = int(float(width_str)) if width_str else 1
+                    
+                    # 绘制线条的每一段
+                    if len(coords) >= 4:
+                        for i in range(0, len(coords)-2, 2):
+                            x1, y1 = int(coords[i]), int(coords[i+1])
+                            x2, y2 = int(coords[i+2]), int(coords[i+3])
+                            cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+            
+            # 如果有导入的图片且没有绘制线条，使用original_image
+            if original_image is not None and not has_lines:
+                # 调整尺寸匹配画布
+                base_image = cv2.resize(original_image, (canvas_width, canvas_height))
+            elif original_image is not None and has_lines:
+                # 如果既有图片又有线条，先放置图片，再绘制线条
+                resized_original = cv2.resize(original_image, (canvas_width, canvas_height))
+                # 将原始图片作为背景
+                base_image = resized_original.copy()
+                # 重新绘制所有线条到图片上
+                for item in items:
+                    if image_canvas.type(item) == "line":
+                        coords = image_canvas.coords(item)
+                        width_str = image_canvas.itemcget(item, 'width')
+                        width = int(float(width_str)) if width_str else 1
+                        if len(coords) >= 4:
+                            for i in range(0, len(coords)-2, 2):
+                                x1, y1 = int(coords[i]), int(coords[i+1])
+                                x2, y2 = int(coords[i+2]), int(coords[i+3])
+                                cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+            
+            # 转换为PIL图片并保存
+            from PIL import Image
+            pil_image = Image.fromarray(cv2.cvtColor(base_image, cv2.COLOR_BGR2RGB))
+            pil_image.save(file_path)
+            
+            messagebox.showinfo("成功", f"底图已保存到: {file_path}\n尺寸: {pil_image.size}")
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
@@ -758,64 +623,6 @@ def clear_canvas():
     # 如果正在绘制模式，退出绘制模式
     if is_drawing_mode:
         finish_drawing_mode()
-
-def start_drawing(event):
-    """开始绘制"""
-    global is_drawing, last_x, last_y
-    is_drawing = True
-    last_x = event.x
-    last_y = event.y
-
-def draw_line(event):
-    """绘制线条"""
-    global is_drawing, last_x, last_y
-    if is_drawing:
-        # 绘制黑色线条
-        drawing_canvas.create_line(
-            last_x, last_y, event.x, event.y,
-            fill='black', width=3, capstyle=tk.ROUND
-        )
-        last_x = event.x
-        last_y = event.y
-
-def stop_drawing(event):
-    """停止绘制"""
-    global is_drawing
-    is_drawing = False
-
-def clear_drawing():
-    """清除绘图"""
-    drawing_canvas.delete("all")
-
-def finish_drawing():
-    """完成绘制"""
-    global drawing_image, original_image
-    
-    # 获取画布内容并转换为图像
-    drawing_canvas.update()
-    x = drawing_window.winfo_rootx() + drawing_canvas.winfo_x()
-    y = drawing_window.winfo_rooty() + drawing_canvas.winfo_y()
-    x1 = x + drawing_canvas.winfo_width()
-    y1 = y + drawing_canvas.winfo_height()
-    
-    # 截取画布图像
-    from PIL import ImageGrab
-    image = ImageGrab.grab(bbox=(x, y, x1, y1))
-    
-    # 转换为OpenCV格式
-    drawing_image = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
-    original_image = drawing_image.copy()
-    
-    # 更新主界面显示
-    display_image(original_image, image_label)
-    
-    # 启用处理按钮
-    process_btn.config(state=tk.NORMAL)
-    
-    # 关闭绘图窗口
-    drawing_window.destroy()
-    
-    messagebox.showinfo("成功", "河流绘制完成！")
 
 def main():
     """主函数"""
