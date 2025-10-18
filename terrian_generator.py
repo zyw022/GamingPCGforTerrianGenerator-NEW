@@ -13,10 +13,12 @@ processed_image = None     # 存储处理后的图片结果（OpenCV格式）
 # 全局变量存储界面组件
 root = None                # 主窗口对象，整个GUI的根容器
 image_label = None         # 左侧面板中显示原始图片的标签组件
+image_canvas = None        # 左侧面板的画布对象（支持绘制）
 result_label = None        # 右侧面板中显示处理结果的标签组件
 info_label = None          # 显示图片信息（如尺寸）的标签组件
 process_btn = None         # "开始生成"按钮组件
 save_btn = None            # "保存结果"按钮组件
+draw_btn = None            # "绘制河流"按钮组件
 naturalize_var = None      # 河岸自然化开关的布尔变量（True/False）
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
@@ -28,6 +30,8 @@ drawing_image = None       # 绘图图像数据
 is_drawing = False         # 是否正在绘制
 last_x = 0                 # 上次绘制的x坐标
 last_y = 0                 # 上次绘制的y坐标
+current_brush_size = 50   # 当前画笔大小
+is_drawing_mode = False    # 是否处于绘制模式
 
 def create_main_window():
     """创建主窗口"""
@@ -50,10 +54,12 @@ def create_main_window():
 
 def create_left_panel(parent):
     """创建左侧面板（输入）"""
-    global image_label, info_label, process_btn
+    global image_label, image_canvas, info_label, process_btn, draw_btn
     # image_label: 用于显示用户上传的原始图片
+    # image_canvas: 支持绘制的画布对象
     # info_label: 用于显示图片的基本信息（如尺寸）
     # process_btn: 处理按钮，在图片上传后启用
+    # draw_btn: 绘制河流按钮
     
     left_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)    #创建一个左侧面板      
     left_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 5))    #将左侧面板放置在主框架中
@@ -70,11 +76,28 @@ def create_left_panel(parent):
     button_frame = tk.Frame(top_frame, bg='white')
     button_frame.pack(side=tk.RIGHT)
     
-    # 绘制河流按钮
+    # 画笔大小调节
+    brush_frame = tk.Frame(button_frame, bg='white')
+    brush_frame.pack(side=tk.LEFT, padx=(0, 10))
+    
+    tk.Label(brush_frame, text="画笔:", font=('微软雅黑', 10), bg='white').pack(side=tk.LEFT)
+    brush_size = tk.Scale(
+        brush_frame, 
+        from_=25, 
+        to=200, 
+        orient=tk.HORIZONTAL, 
+        bg='white',
+        length=100,
+        command=update_brush_size
+    )
+    brush_size.set(50)  # 默认画笔大小
+    brush_size.pack(side=tk.LEFT, padx=5)
+    
+    # 开始绘制按钮
     draw_btn = tk.Button(
         button_frame, 
-        text="绘制河流", 
-        command=open_drawing_panel,
+        text="开始绘制", 
+        command=start_drawing_mode,
         font=('微软雅黑', 12),
         bg='#FF6B35',
         fg='white',
@@ -82,6 +105,19 @@ def create_left_panel(parent):
         pady=5
     )
     draw_btn.pack(side=tk.LEFT, padx=(0, 5))
+    
+    # 清空画布按钮
+    clear_btn = tk.Button(
+        button_frame, 
+        text="清空画布", 
+        command=clear_canvas,
+        font=('微软雅黑', 12),
+        bg='#FF4444',
+        fg='white',
+        padx=15,
+        pady=5
+    )
+    clear_btn.pack(side=tk.LEFT, padx=(0, 5))
     
     # 上传按钮
     upload_btn = tk.Button(
@@ -96,13 +132,27 @@ def create_left_panel(parent):
     )
     upload_btn.pack(side=tk.LEFT)
     
-    # 图片显示区域 (16:9比例)
+    # 图片显示区域 (16:9比例) - 支持绘制功能
     image_frame = tk.Frame(left_frame, bg='#F5F5F5', relief='solid', bd=1)
     image_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
     
-    # 图片标签
-    image_label = tk.Label(image_frame, text="请选择一张图片", bg='#F5F5F5', fg='gray')
-    image_label.pack(expand=True)
+    # 图片画布 - 支持绘制
+    image_canvas = tk.Canvas(
+        image_frame, 
+        bg='#F5F5F5', 
+        cursor='crosshair',
+        highlightthickness=0
+    )
+    image_canvas.pack(fill=tk.BOTH, expand=True)
+    
+    # 图片标签（初始显示）
+    image_label = tk.Label(image_canvas, text="请选择一张图片或开始绘制河流", bg='#F5F5F5', fg='gray')
+    image_canvas.create_window(400, 200, window=image_label)
+    
+    # 绑定绘制事件到画布
+    image_canvas.bind("<Button-1>", canvas_start_drawing)
+    image_canvas.bind("<B1-Motion>", canvas_draw_line)
+    image_canvas.bind("<ButtonRelease-1>", canvas_stop_drawing)
     
     # 图片信息
     info_label = tk.Label(left_frame, text="", bg='white', fg='gray', font=('Arial', 10))
@@ -215,9 +265,9 @@ def create_right_panel(parent):
 
 def upload_image():
     """上传图片"""
-    global original_image, image_label, info_label, process_btn
+    global original_image, image_canvas, info_label, process_btn
     # original_image: 存储用户选择的图片文件（OpenCV格式）
-    # image_label: 更新显示上传的图片
+    # image_canvas: 更新显示上传的图片
     # info_label: 更新显示图片信息（尺寸等）
     # process_btn: 启用处理按钮，允许用户开始处理
     
@@ -237,8 +287,8 @@ def upload_image():
                 messagebox.showerror("错误", "无法读取图片文件")
                 return
             
-            # 显示图片
-            display_image(original_image, image_label)
+            # 显示图片到画布
+            display_image_on_canvas(original_image, image_canvas)
             
             # 更新信息
             height, width = original_image.shape[:2]
@@ -272,9 +322,34 @@ def display_image(image, label_widget, max_size=(400, 400)):
     label_widget.config(image=photo, text="")
     label_widget.image = photo  # 保持引用
 
+def display_image_on_canvas(image, canvas_widget, max_size=(800, 450)):
+    """在画布中显示图片"""
+    # 清除画布
+    canvas_widget.delete("all")
+    
+    # 调整图片大小以适应显示区域（放到最大）
+    height, width = image.shape[:2]
+    ratio = min(max_size[0]/width, max_size[1]/height)
+    new_width = int(width * ratio)
+    new_height = int(height * ratio)
+    
+    # 调整图片大小
+    resized_image = cv2.resize(image, (new_width, new_height))
+    
+    # 转换颜色空间（BGR -> RGB）
+    rgb_image = cv2.cvtColor(resized_image, cv2.COLOR_BGR2RGB)
+    
+    # 转换为PIL图片
+    pil_image = Image.fromarray(rgb_image)
+    photo = ImageTk.PhotoImage(pil_image)
+    
+    # 在画布中央显示图片
+    canvas_widget.create_image(400, 225, image=photo, anchor=tk.CENTER)
+    canvas_widget.image = photo  # 保持引用
+
 def process_image():
     """处理图片，提取蓝色边界"""
-    global original_image, processed_image, result_label, save_btn, naturalize_var, method_var, bank_processor
+    global original_image, processed_image, result_label, save_btn, naturalize_var, method_var, bank_processor, is_drawing_mode
     # original_image: 读取用户上传的原始图片
     # processed_image: 存储处理后的结果图片
     # result_label: 更新显示处理结果
@@ -283,8 +358,12 @@ def process_image():
     # method_var: 获取用户选择的河岸处理方法
     # bank_processor: 使用河岸处理器执行自然化算法
     
+    # 如果正在绘制模式，自动结束绘制
+    if is_drawing_mode:
+        finish_drawing_mode()
+    
     if original_image is None:
-        messagebox.showwarning("警告", "请先选择一张图片")
+        messagebox.showwarning("警告", "请先选择一张图片或绘制河流")
         return
     
     try:
@@ -303,7 +382,7 @@ def process_image():
         # 启用保存按钮
         save_btn.config(state=tk.NORMAL)
         
-        messagebox.showinfo("成功", "蓝色边界提取完成！")
+        messagebox.showinfo("成功", "黑色边界提取完成！")
         
     except Exception as e:
         messagebox.showerror("错误", f"处理图片时出错: {str(e)}")
@@ -468,73 +547,81 @@ def save_result():
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
-def open_drawing_panel():
-    """打开绘图面板"""
-    global drawing_window, drawing_canvas, drawing_image, is_drawing
+def start_drawing_mode():
+    """开始绘制模式"""
+    global is_drawing_mode, image_canvas, image_label
     
-    # 创建绘图窗口
-    drawing_window = tk.Toplevel(root)
-    drawing_window.title("绘制河流")
-    drawing_window.geometry("800x450")  # 16:9比例
-    drawing_window.configure(bg='white')
+    is_drawing_mode = True
+    # 隐藏提示文字
+    image_canvas.delete("all")
+
+def finish_drawing_mode():
+    """完成绘制模式"""
+    global is_drawing_mode, original_image, process_btn, draw_btn
     
-    # 创建画布
-    drawing_canvas = tk.Canvas(
-        drawing_window, 
-        width=800, 
-        height=450, 
-        bg='white', 
-        cursor='crosshair'
-    )
-    drawing_canvas.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+    is_drawing_mode = False
+ 
     
-    # 创建控制按钮
-    control_frame = tk.Frame(drawing_window, bg='white')
-    control_frame.pack(fill=tk.X, padx=10, pady=5)
+    # 获取画布内容并转换为图像
+    image_canvas.update()
     
-    # 清除按钮
-    clear_btn = tk.Button(
-        control_frame,
-        text="清除",
-        command=clear_drawing,
-        font=('微软雅黑', 10),
-        bg='#FF4444',
-        fg='white',
-        padx=15,
-        pady=5
-    )
-    clear_btn.pack(side=tk.LEFT, padx=5)
+    # 获取画布尺寸
+    canvas_width = image_canvas.winfo_width()
+    canvas_height = image_canvas.winfo_height()
     
-    # 完成按钮
-    finish_btn = tk.Button(
-        control_frame,
-        text="完成绘制",
-        command=finish_drawing,
-        font=('微软雅黑', 10),
-        bg='#4CAF50',
-        fg='white',
-        padx=15,
-        pady=5
-    )
-    finish_btn.pack(side=tk.RIGHT, padx=5)
+    # 创建白色背景图像
+    original_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
     
-    # 说明文字
-    info_label = tk.Label(
-        control_frame,
-        text="使用鼠标在画布上绘制河流（黑色线条）",
-        font=('微软雅黑', 10),
-        bg='white',
-        fg='gray'
-    )
-    info_label.pack(side=tk.LEFT, padx=20)
+    # 获取画布上的所有绘制内容
+    items = image_canvas.find_all()
+    for item in items:
+        if image_canvas.type(item) == "line":
+            coords = image_canvas.coords(item)
+            if len(coords) >= 4:
+                x1, y1, x2, y2 = coords[:4]
+                # 在OpenCV图像上绘制黑色线条
+                cv2.line(original_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 0), 3)
     
-    # 绑定绘图事件
-    drawing_canvas.bind("<Button-1>", start_drawing)
-    drawing_canvas.bind("<B1-Motion>", draw_line)
-    drawing_canvas.bind("<ButtonRelease-1>", stop_drawing)
-    
-    # 初始化绘图状态
+    # 启用处理按钮
+    process_btn.config(state=tk.NORMAL)
+
+def update_brush_size(value):
+    """更新画笔大小"""
+    global current_brush_size
+    current_brush_size = int(value)
+
+def canvas_start_drawing(event):
+    """在画布上开始绘制"""
+    global is_drawing, last_x, last_y
+    if is_drawing_mode:
+        is_drawing = True
+        last_x = event.x
+        last_y = event.y
+
+def canvas_draw_line(event):
+    """在画布上绘制线条"""
+    global is_drawing, last_x, last_y, current_brush_size
+    if is_drawing and is_drawing_mode:
+        # 绘制黑色线条（画笔大小直接对应像素值，25-200范围）
+        image_canvas.create_line(
+            last_x, last_y, event.x, event.y,
+            fill='black', width=current_brush_size, capstyle=tk.ROUND
+        )
+        last_x = event.x
+        last_y = event.y
+
+def canvas_stop_drawing(event):
+    """在画布上停止绘制"""
+    global is_drawing
     is_drawing = False
+
+def clear_canvas():
+    """清空画布"""
+    global image_canvas, is_drawing_mode
+    image_canvas.delete("all")
+    # 如果正在绘制模式，退出绘制模式
+    if is_drawing_mode:
+        finish_drawing_mode()
 
 def start_drawing(event):
     """开始绘制"""
