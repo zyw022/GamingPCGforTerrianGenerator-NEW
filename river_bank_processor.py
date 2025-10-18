@@ -22,7 +22,6 @@ class RiverBankProcessor:
         self.erosion_strength = 0.1
     
     def set_parameters(self, **kwargs):
-        """设置处理参数"""
         for key, value in kwargs.items():
             if hasattr(self, key):
                 setattr(self, key, value)

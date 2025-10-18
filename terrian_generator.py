@@ -15,11 +15,19 @@ root = None                # 主窗口对象，整个GUI的根容器
 image_label = None         # 左侧面板中显示原始图片的标签组件
 result_label = None        # 右侧面板中显示处理结果的标签组件
 info_label = None          # 显示图片信息（如尺寸）的标签组件
-process_btn = None         # "提取蓝色边界"按钮组件
+process_btn = None         # "开始生成"按钮组件
 save_btn = None            # "保存结果"按钮组件
 naturalize_var = None      # 河岸自然化开关的布尔变量（True/False）
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
+
+# 绘图相关全局变量
+drawing_window = None       # 绘图窗口对象
+drawing_canvas = None      # 绘图画布对象
+drawing_image = None       # 绘图图像数据
+is_drawing = False         # 是否正在绘制
+last_x = 0                 # 上次绘制的x坐标
+last_y = 0                 # 上次绘制的y坐标
 
 def create_main_window():
     """创建主窗口"""
@@ -58,10 +66,27 @@ def create_left_panel(parent):
     title_label = tk.Label(top_frame, text="原始图片", font=('微软雅黑', 16, 'bold'), bg='white')
     title_label.pack(side=tk.LEFT)
     
+    # 按钮区域
+    button_frame = tk.Frame(top_frame, bg='white')
+    button_frame.pack(side=tk.RIGHT)
+    
+    # 绘制河流按钮
+    draw_btn = tk.Button(
+        button_frame, 
+        text="绘制河流", 
+        command=open_drawing_panel,
+        font=('微软雅黑', 12),
+        bg='#FF6B35',
+        fg='white',
+        padx=15,
+        pady=5
+    )
+    draw_btn.pack(side=tk.LEFT, padx=(0, 5))
+    
     # 上传按钮
     upload_btn = tk.Button(
-        top_frame, 
-        text="选择图片", 
+        button_frame, 
+        text="导入图片", 
         command=upload_image,
         font=('微软雅黑', 12),
         bg='#4CAF50',
@@ -69,7 +94,7 @@ def create_left_panel(parent):
         padx=20,
         pady=5
     )
-    upload_btn.pack(side=tk.RIGHT)
+    upload_btn.pack(side=tk.LEFT)
     
     # 图片显示区域 (16:9比例)
     image_frame = tk.Frame(left_frame, bg='#F5F5F5', relief='solid', bd=1)
@@ -106,7 +131,7 @@ def create_right_panel(parent):
     # 处理按钮
     process_btn = tk.Button(
         top_frame, 
-        text="提取蓝色边界", 
+        text="开始生成", 
         command=process_image,
         font=('微软雅黑', 12),
         bg='#2196F3',
@@ -268,8 +293,8 @@ def process_image():
         method = method_var.get()
         
         # 处理图片（使用默认参数）
-        processed_image = extract_blue_boundaries_with_naturalization(
-            original_image, 100, 130, 100, naturalize_enabled, method
+        processed_image = extract_black_boundaries_with_naturalization(
+            original_image, naturalize_enabled, method
         )
         
         # 显示结果
@@ -283,34 +308,32 @@ def process_image():
     except Exception as e:
         messagebox.showerror("错误", f"处理图片时出错: {str(e)}")
 
-def extract_blue_boundaries_with_naturalization(image, h_min_val, h_max_val, min_area_val, naturalize_enabled=True, method='mixed'):
-    """提取蓝色区域边界并可选地进行河岸自然化"""
-    # 转换到HSV颜色空间
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+def extract_black_boundaries_with_naturalization(image, naturalize_enabled=True, method='mixed'):
+    """提取黑色区域边界并可选地进行河岸自然化"""
+    # 转换为灰度图像
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     
-    # 定义蓝色的HSV范围
-    lower_blue = np.array([h_min_val, 50, 50])
-    upper_blue = np.array([h_max_val, 255, 255])
-    
-    # 创建蓝色区域的掩码
-    blue_mask = cv2.inRange(hsv, lower_blue, upper_blue)
+    # 定义黑色阈值（纯黑色或接近黑色）
+    # 使用较低的阈值来检测黑色区域
+    black_threshold = 50  # 像素值低于50的认为是黑色
+    _, black_mask = cv2.threshold(gray, black_threshold, 255, cv2.THRESH_BINARY_INV)
     
     # 形态学操作，去除噪声
     kernel = np.ones((5,5), np.uint8)
-    blue_mask = cv2.morphologyEx(blue_mask, cv2.MORPH_CLOSE, kernel)
-    blue_mask = cv2.morphologyEx(blue_mask, cv2.MORPH_OPEN, kernel)
+    black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
+    black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
     
     # 查找轮廓
-    contours, _ = cv2.findContours(blue_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     
     # 创建输出图像（黑色背景）
     output_image = np.zeros_like(image)
     
-    # 为每个蓝色区域绘制边界
+    # 为每个黑色区域绘制边界
     for contour in contours:
         # 计算轮廓面积
         area = cv2.contourArea(contour)
-        if area < min_area_val:
+        if area < 100:  # 使用固定的最小面积阈值
             continue
             
         # 简化轮廓
@@ -444,6 +467,132 @@ def save_result():
             messagebox.showinfo("成功", f"结果已保存到: {file_path}")
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
+
+def open_drawing_panel():
+    """打开绘图面板"""
+    global drawing_window, drawing_canvas, drawing_image, is_drawing
+    
+    # 创建绘图窗口
+    drawing_window = tk.Toplevel(root)
+    drawing_window.title("绘制河流")
+    drawing_window.geometry("800x450")  # 16:9比例
+    drawing_window.configure(bg='white')
+    
+    # 创建画布
+    drawing_canvas = tk.Canvas(
+        drawing_window, 
+        width=800, 
+        height=450, 
+        bg='white', 
+        cursor='crosshair'
+    )
+    drawing_canvas.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+    
+    # 创建控制按钮
+    control_frame = tk.Frame(drawing_window, bg='white')
+    control_frame.pack(fill=tk.X, padx=10, pady=5)
+    
+    # 清除按钮
+    clear_btn = tk.Button(
+        control_frame,
+        text="清除",
+        command=clear_drawing,
+        font=('微软雅黑', 10),
+        bg='#FF4444',
+        fg='white',
+        padx=15,
+        pady=5
+    )
+    clear_btn.pack(side=tk.LEFT, padx=5)
+    
+    # 完成按钮
+    finish_btn = tk.Button(
+        control_frame,
+        text="完成绘制",
+        command=finish_drawing,
+        font=('微软雅黑', 10),
+        bg='#4CAF50',
+        fg='white',
+        padx=15,
+        pady=5
+    )
+    finish_btn.pack(side=tk.RIGHT, padx=5)
+    
+    # 说明文字
+    info_label = tk.Label(
+        control_frame,
+        text="使用鼠标在画布上绘制河流（黑色线条）",
+        font=('微软雅黑', 10),
+        bg='white',
+        fg='gray'
+    )
+    info_label.pack(side=tk.LEFT, padx=20)
+    
+    # 绑定绘图事件
+    drawing_canvas.bind("<Button-1>", start_drawing)
+    drawing_canvas.bind("<B1-Motion>", draw_line)
+    drawing_canvas.bind("<ButtonRelease-1>", stop_drawing)
+    
+    # 初始化绘图状态
+    is_drawing = False
+
+def start_drawing(event):
+    """开始绘制"""
+    global is_drawing, last_x, last_y
+    is_drawing = True
+    last_x = event.x
+    last_y = event.y
+
+def draw_line(event):
+    """绘制线条"""
+    global is_drawing, last_x, last_y
+    if is_drawing:
+        # 绘制黑色线条
+        drawing_canvas.create_line(
+            last_x, last_y, event.x, event.y,
+            fill='black', width=3, capstyle=tk.ROUND
+        )
+        last_x = event.x
+        last_y = event.y
+
+def stop_drawing(event):
+    """停止绘制"""
+    global is_drawing
+    is_drawing = False
+
+def clear_drawing():
+    """清除绘图"""
+    drawing_canvas.delete("all")
+
+def finish_drawing():
+    """完成绘制"""
+    global drawing_image, original_image
+    
+    # 获取画布内容并转换为图像
+    drawing_canvas.update()
+    x = drawing_window.winfo_rootx() + drawing_canvas.winfo_x()
+    y = drawing_window.winfo_rooty() + drawing_canvas.winfo_y()
+    x1 = x + drawing_canvas.winfo_width()
+    y1 = y + drawing_canvas.winfo_height()
+    
+    # 截取画布图像
+    from PIL import ImageGrab
+    image = ImageGrab.grab(bbox=(x, y, x1, y1))
+    
+    # 转换为OpenCV格式
+    drawing_image = cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
+    original_image = drawing_image.copy()
+    
+    # 更新主界面显示
+    display_image(original_image, image_label)
+    
+    # 启用处理按钮
+    process_btn.config(state=tk.NORMAL)
+    
+    # 关闭绘图窗口
+    drawing_window.destroy()
+    
+    messagebox.showinfo("成功", "河流绘制完成！")
 
 def main():
     """主函数"""
