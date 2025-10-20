@@ -3,8 +3,8 @@ from tkinter import ttk, filedialog, messagebox
 import cv2
 import numpy as np
 from PIL import Image, ImageTk
-import os
-from river_bank_processor import RiverBankProcessor, naturalize_river_banks
+from river_bank_processor import RiverBankProcessor
+from picture_processor import PictureProcessor
 
 # 全局变量存储图片数据
 original_image = None      # 存储用户上传的原始图片（OpenCV格式）
@@ -17,26 +17,22 @@ image_canvas = None        # 左侧面板的画布对象（支持绘制）
 result_label = None        # 右侧面板中显示处理结果的标签组件
 result_canvas = None       # 右侧面板的画布对象（显示结果）
 info_label = None          # 显示图片信息（如尺寸）的标签组件
-process_btn = None         # "开始生成"按钮组件
-save_btn = None            # "保存结果"按钮组件
-save_base_btn = None       # "保存底图"按钮组件
-draw_btn = None            # "绘制河流"按钮组件
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
+generate_terrain_var = None # 是否生成地形的复选框变量（True/False）
+terrain_type_var = None    # 地形类型选择的下拉框变量（选项一/选项二）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
+picture_processor = None   # 图片处理器实例对象，用于执行图片处理
 
 # 绘图相关全局变量
-drawing_window = None       # 绘图窗口对象
-drawing_canvas = None      # 绘图画布对象
-drawing_image = None       # 绘图图像数据
 is_drawing = False         # 是否正在绘制
 last_x = 0                 # 上次绘制的x坐标
 last_y = 0                 # 上次绘制的y坐标
-current_brush_size = 50   # 当前画笔大小
+current_brush_size = 50    # 当前画笔大小
 is_drawing_mode = False    # 是否处于绘制模式
 
 def create_main_window():
     """创建主窗口"""
-    global root, bank_processor
+    global root, bank_processor, picture_processor
     root = tk.Tk()    #创建一个主对象窗口
     root.title("地形生成器")    #设置窗口标题
     root.geometry("1200x600")    #设置窗口大小
@@ -44,6 +40,9 @@ def create_main_window():
     
     # 初始化河岸处理器
     bank_processor = RiverBankProcessor()    #初始化河岸处理器
+    
+    # 初始化图片处理器
+    picture_processor = PictureProcessor(bank_processor)    #初始化图片处理器
     
     # 创建可拖动的分隔面板（PanedWindow）
     paned_window = tk.PanedWindow(
@@ -62,13 +61,10 @@ def create_main_window():
 
 def create_left_panel(parent):
     """创建左侧面板（输入）"""
-    global image_label, image_canvas, info_label, process_btn, draw_btn, save_base_btn
+    global image_label, image_canvas, info_label
     # image_label: 用于显示用户上传的原始图片
     # image_canvas: 支持绘制的画布对象
     # info_label: 用于显示图片的基本信息（如尺寸）
-    # process_btn: 处理按钮，在图片上传后启用
-    # draw_btn: 绘制河流按钮
-    # save_base_btn: 保存底图按钮
     
     left_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)    #创建一个左侧面板      
     parent.add(left_frame, minsize=300)    #将左侧面板添加到PanedWindow，最小宽度300像素
@@ -205,12 +201,12 @@ def create_left_panel(parent):
 
 def create_right_panel(parent):
     """创建右侧面板（输出）"""
-    global result_label, result_canvas, process_btn, save_btn, method_var
+    global result_label, result_canvas, method_var, generate_terrain_var, terrain_type_var
     # result_label: 用于显示处理后的结果图片
     # result_canvas: 右侧面板的画布对象（显示结果）
-    # process_btn: 处理按钮，点击后执行黑色边界提取
-    # save_btn: 保存按钮，处理完成后启用，用于保存结果
     # method_var: 河岸处理方法选择，决定使用哪种自然化算法
+    # generate_terrain_var: 是否生成地形的复选框变量
+    # terrain_type_var: 地形类型选择变量
     
     right_frame = tk.Frame(parent, bg='white', relief=tk.RAISED, bd=2)
     parent.add(right_frame, minsize=400)    #将右侧面板添加到PanedWindow，最小宽度400像素
@@ -226,6 +222,47 @@ def create_right_panel(parent):
     # 右侧按钮和选项区域
     right_controls = tk.Frame(top_frame, bg='white')
     right_controls.pack(side=tk.RIGHT)
+    
+    # 是否生成地形复选框
+    generate_terrain_var = tk.BooleanVar(value=False)
+    terrain_check = tk.Checkbutton(
+        right_controls,
+        text="生成地形",
+        variable=generate_terrain_var,
+        bg='white',
+        font=('微软雅黑', 10),
+        command=lambda: toggle_terrain_type(generate_terrain_var.get())
+    )
+    terrain_check.pack(side=tk.LEFT, padx=(0, 10))
+    
+    # 地形类型选择
+    terrain_type_frame = tk.Frame(right_controls, bg='white')
+    terrain_type_frame.pack(side=tk.LEFT, padx=(0, 10))
+    
+    tk.Label(terrain_type_frame, text="地形类型:", bg='white', font=('微软雅黑', 10)).pack(side=tk.LEFT, padx=(0, 5))
+    
+    terrain_type_var = tk.StringVar(value="选项一")
+    terrain_type_combo = ttk.Combobox(
+        terrain_type_frame,
+        textvariable=terrain_type_var,
+        values=["选项一", "选项二"],
+        state="disabled",  # 初始禁用
+        width=10,
+        font=('微软雅黑', 9)
+    )
+    terrain_type_combo.pack(side=tk.LEFT)
+    
+    # 定义切换地形类型选框启用状态的函数
+    def toggle_terrain_type(enabled):
+        """切换地形类型选框的启用状态和说明显示"""
+        if enabled:
+            terrain_type_combo.config(state="readonly")
+            # 显示地形类型说明
+            terrain_desc_frame.pack(fill=tk.X, padx=10, pady=5)
+        else:
+            terrain_type_combo.config(state="disabled")
+            # 隐藏地形类型说明
+            terrain_desc_frame.pack_forget()
     
     # 处理方法选择
     method_frame = tk.Frame(right_controls, bg='white')
@@ -244,17 +281,86 @@ def create_right_panel(parent):
     )
     method_combo.pack(side=tk.LEFT)
     
+    # 处理方法说明字典（提前定义）
+    method_descriptions = {
+        "noise": "噪声扰动：为河岸边界添加随机噪声，创造自然的不规则形状",
+        "smooth": "贝塞尔平滑：使用样条曲线平滑河岸线条，使其更加流畅自然",
+        "fractal": "分形细分：通过分形算法细分边界，增加河岸的细节层次",
+        "erosion": "侵蚀模拟：模拟真实的河流侵蚀过程，生成更真实的河岸形态",
+        "mixed": "混合方法：综合多种算法的优势，提供最佳的自然化效果"
+    }
+    
     # 处理按钮
+    def on_process_click():
+        """处理按钮点击事件"""
+        global processed_image, original_image
+        
+        # 检测左侧画框中是否有内容
+        has_content = False
+        has_lines = False
+        items = image_canvas.find_all()
+        for item in items:
+            item_type = image_canvas.type(item)
+            if item_type == "line":
+                has_lines = True
+                has_content = True
+                break
+            elif item_type == "image":
+                has_content = True
+        
+        # 如果没有内容，提示用户
+        if not has_content:
+            messagebox.showwarning("提示", "左侧画框中没有内容，请先导入图片或绘制河流")
+            return
+        
+        # 如果有绘制内容但还没有生成original_image，先生成
+        if has_lines and (original_image is None or is_drawing_mode):
+            # 自动结束绘制模式并生成图片
+            if is_drawing_mode:
+                finish_drawing_mode()
+            
+            # 如果finish_drawing_mode没有生成，手动生成
+            if original_image is None:
+                image_canvas.update()
+                canvas_width = image_canvas.winfo_width()
+                canvas_height = image_canvas.winfo_height()
+                
+                # 创建白色背景图像
+                original_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
+                
+                # 获取画布上的所有绘制内容
+                items = image_canvas.find_all()
+                for item in items:
+                    if image_canvas.type(item) == "line":
+                        coords = image_canvas.coords(item)
+                        width_str = image_canvas.itemcget(item, 'width')
+                        width = int(float(width_str)) if width_str else 3
+                        if len(coords) >= 4:
+                            for i in range(0, len(coords)-2, 2):
+                                x1, y1 = int(coords[i]), int(coords[i+1])
+                                x2, y2 = int(coords[i+2]), int(coords[i+3])
+                                cv2.line(original_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+        
+        # 调用处理函数
+        processed_image = picture_processor.process_image(
+            original_image, 
+            result_canvas, 
+            method_var, 
+            is_drawing_mode, 
+            finish_drawing_mode, 
+            display_image_on_canvas
+        )
+    
     process_btn = tk.Button(
         right_controls, 
         text="开始生成", 
-        command=process_image,
+        command=on_process_click,
         font=('微软雅黑', 12),
         bg='#2196F3',
         fg='white',
         padx=20,
         pady=5,
-        state=tk.DISABLED
+        state=tk.NORMAL  # 一直启用
     )
     process_btn.pack(side=tk.LEFT)
     
@@ -306,17 +412,88 @@ def create_right_panel(parent):
         fg='white',
         padx=15,
         pady=3,
-        state=tk.DISABLED
+        state=tk.NORMAL  # 一直启用
     )
     save_btn.pack(side=tk.LEFT)
+    
+    # 处理方法说明区域（无边框）
+    method_desc_frame = tk.Frame(right_frame, bg='white')
+    method_desc_frame.pack(fill=tk.X, padx=10, pady=(10, 5))
+    
+    # 标题
+    tk.Label(
+        method_desc_frame,
+        text="处理方法",
+        bg='white',
+        fg='black',
+        font=('微软雅黑', 10, 'bold')
+    ).pack(padx=5, pady=(5, 2), anchor=tk.W)
+    
+    # 说明内容
+    method_desc_label = tk.Label(
+        method_desc_frame,
+        text=method_descriptions["mixed"],
+        bg='white',
+        fg='#555',
+        font=('微软雅黑', 9),
+        wraplength=450,
+        justify=tk.LEFT
+    )
+    method_desc_label.pack(padx=5, pady=(0, 5), anchor=tk.W)
+    
+    # 地形类型说明区域（无边框，初始隐藏）
+    terrain_desc_frame = tk.Frame(right_frame, bg='white')
+    # 不立即pack，根据勾选状态决定是否显示
+    
+    # 地形类型说明字典
+    terrain_descriptions = {
+        "选项一": "生成平缓起伏的丘陵地形，适合表现温和的自然景观",
+        "选项二": "生成陡峭崎岖的山地地形，适合表现险峻的自然景观"
+    }
+    
+    # 标题
+    tk.Label(
+        terrain_desc_frame,
+        text="地形类型",
+        bg='white',
+        fg='black',
+        font=('微软雅黑', 10, 'bold')
+    ).pack(padx=5, pady=(5, 2), anchor=tk.W)
+    
+    # 说明内容
+    terrain_desc_label = tk.Label(
+        terrain_desc_frame,
+        text=terrain_descriptions["选项一"],
+        bg='white',
+        fg='#555',
+        font=('微软雅黑', 9),
+        wraplength=450,
+        justify=tk.LEFT
+    )
+    terrain_desc_label.pack(padx=5, pady=(0, 5), anchor=tk.W)
+    
+    # 绑定下拉框选择事件，更新说明
+    def update_method_description(event=None):
+        """更新处理方法说明"""
+        method = method_var.get()
+        if method in method_descriptions:
+            method_desc_label.config(text=method_descriptions[method])
+    
+    def update_terrain_description(event=None):
+        """更新地形类型说明"""
+        terrain_type = terrain_type_var.get()
+        if terrain_type in terrain_descriptions:
+            terrain_desc_label.config(text=terrain_descriptions[terrain_type])
+    
+    method_combo.bind("<<ComboboxSelected>>", update_method_description)
+    terrain_type_combo.bind("<<ComboboxSelected>>", update_terrain_description)
 
 def upload_image():
     """上传图片"""
-    global original_image, image_canvas, info_label, process_btn
+    global original_image, image_canvas, info_label
     # original_image: 存储用户选择的图片文件（OpenCV格式）
     # image_canvas: 更新显示上传的图片
     # info_label: 更新显示图片信息（尺寸等）
-    # process_btn: 启用处理按钮，允许用户开始处理
     
     file_path = filedialog.askopenfilename(
         title="选择图片",
@@ -340,9 +517,6 @@ def upload_image():
             # 更新信息
             height, width = original_image.shape[:2]
             info_label.config(text=f"尺寸: {width}x{height} 像素")
-            
-            # 启用处理按钮
-            process_btn.config(state=tk.NORMAL)
             
         except Exception as e:
             messagebox.showerror("错误", f"读取图片时出错: {str(e)}")
@@ -376,24 +550,6 @@ def display_image_on_canvas(image, canvas_widget):
     # 在画布中央显示图片（动态居中）
     canvas_widget.create_image(canvas_width//2, canvas_height//2, image=photo, anchor=tk.CENTER)
     canvas_widget.image = photo  # 保持引用
-
-def process_image():
-    """处理图片，提取黑色边界"""
-    global original_image, processed_image, result_canvas, save_btn, method_var, bank_processor, is_drawing_mode
-    
-    # 调用picture_processor模块中的函数
-    from picture_processor import process_image as process_img
-    
-    processed_image = process_img(
-        original_image, 
-        result_canvas, 
-        save_btn, 
-        method_var, 
-        bank_processor, 
-        is_drawing_mode, 
-        finish_drawing_mode, 
-        display_image_on_canvas
-    )
 
 def save_result():
     """保存处理结果（使用屏幕截图方式）"""
@@ -448,7 +604,7 @@ def save_result():
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
 def save_base_image():
-    """保存底图（直接截取画框区域的内容）"""
+    """保存底图（采用图像重生方式）"""
     global image_canvas
     
     # 检测画框中是否有内容
@@ -551,7 +707,7 @@ def start_drawing_mode():
 
 def finish_drawing_mode():
     """完成绘制模式"""
-    global is_drawing_mode, original_image, process_btn
+    global is_drawing_mode, original_image
     
     is_drawing_mode = False
     
@@ -574,9 +730,6 @@ def finish_drawing_mode():
                 x1, y1, x2, y2 = coords[:4]
                 # 在OpenCV图像上绘制黑色线条
                 cv2.line(original_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 0), 3)
-    
-    # 启用处理按钮
-    process_btn.config(state=tk.NORMAL)
 
 def update_brush_size(value):
     """更新画笔大小"""
