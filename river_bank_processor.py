@@ -41,30 +41,129 @@ class RiverBankProcessor:
         self.erosion_strength = 0.1         # 侵蚀强度：每次侵蚀的偏移量
     
     def set_parameters(self, **kwargs):
-        """
-        动态设置处理器参数
-        ==================
-        允许用户在创建处理器后修改算法参数，提供更灵活的控制。
-        
-        参数：
-            **kwargs: 键值对参数，键必须是处理器的有效属性名
-            
-        使用示例：
-            processor.set_parameters(
-                noise_scale=0.2,           # 修改噪声缩放
-                smoothness=0.5,            # 修改平滑度
-                fractal_iterations=5       # 修改分形迭代次数
-            )
-            
-        注意：
-            - 只有处理器已有的属性才会被设置
-            - 无效的属性名会被自动忽略
-            - 不会对参数值进行验证，请确保传入合理的值
-        """
         for key, value in kwargs.items():
             if hasattr(self, key):
                 setattr(self, key, value)
     
+ # ========================================================================
+    # 图像处理函数（接受图像输入，返回处理后的图像）
+    # ========================================================================
+    
+    def process_with_noise(self, image):
+        """
+        使用噪声扰动法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用噪声扰动算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_smooth(self, image):
+        """
+        使用贝塞尔平滑法处理图像
+        =========================
+        接受右侧画框中的图像，提取河流边界，应用贝塞尔平滑算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_fractal(self, image):
+        """
+        使用分形细分法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用分形细分算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_erosion(self, image):
+        """
+        使用侵蚀模拟法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用侵蚀模拟算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_mixed(self, image):
+        """
+        使用混合方法处理图像
+        =====================
+        接受右侧画框中的图像，提取河流边界，应用混合算法（综合多种方法），
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     def add_noise_perturbation(self, points, scale=None, octaves=None):
         """
         噪声扰动法 - 为边界点添加随机噪声
@@ -630,96 +729,4 @@ class RiverBankProcessor:
         # 返回处理后的两条河岸
         return processed_upper, processed_lower
     
-    # ========================================================================
-    # 图像处理函数（接受图像输入，返回处理后的图像）
-    # ========================================================================
-    
-    def process_with_noise(self, image):
-        """
-        使用噪声扰动法处理图像
-        =======================
-        接受右侧画框中的图像，提取河流边界，应用噪声扰动算法，
-        返回处理后的图像。
-        
-        参数：
-            image (np.ndarray): 输入图像（OpenCV格式，BGR）
-        
-        返回：
-            np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
-        """
-        # 占位实现：直接返回输入图像
-        return image
-    
-    def process_with_smooth(self, image):
-        """
-        使用贝塞尔平滑法处理图像
-        =========================
-        接受右侧画框中的图像，提取河流边界，应用贝塞尔平滑算法，
-        返回处理后的图像。
-        
-        参数：
-            image (np.ndarray): 输入图像（OpenCV格式，BGR）
-        
-        返回：
-            np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
-        """
-        # 占位实现：直接返回输入图像
-        return image
-    
-    def process_with_fractal(self, image):
-        """
-        使用分形细分法处理图像
-        =======================
-        接受右侧画框中的图像，提取河流边界，应用分形细分算法，
-        返回处理后的图像。
-        
-        参数：
-            image (np.ndarray): 输入图像（OpenCV格式，BGR）
-        
-        返回：
-            np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
-        """
-        # 占位实现：直接返回输入图像
-        return image
-    
-    def process_with_erosion(self, image):
-        """
-        使用侵蚀模拟法处理图像
-        =======================
-        接受右侧画框中的图像，提取河流边界，应用侵蚀模拟算法，
-        返回处理后的图像。
-        
-        参数：
-            image (np.ndarray): 输入图像（OpenCV格式，BGR）
-        
-        返回：
-            np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
-        """
-        # 占位实现：直接返回输入图像
-        return image
-    
-    def process_with_mixed(self, image):
-        """
-        使用混合方法处理图像
-        =====================
-        接受右侧画框中的图像，提取河流边界，应用混合算法（综合多种方法），
-        返回处理后的图像。
-        
-        参数：
-            image (np.ndarray): 输入图像（OpenCV格式，BGR）
-        
-        返回：
-            np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
-        """
-        # 占位实现：直接返回输入图像
-        return image
+   

@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import cv2
 import numpy as np
-from PIL import Image, ImageTk, ImageGrab
+from PIL import Image, ImageTk
 from river_bank_processor import RiverBankProcessor
 from picture_processor import PictureProcessor
 from height_processor import HeightProcessor
@@ -13,16 +13,13 @@ processed_image = None     # 存储处理后的图片结果（OpenCV格式）
 
 # 全局变量存储界面组件
 root = None                # 主窗口对象，整个GUI的根容器
-image_label = None         # 左侧面板中显示原始图片的标签组件
 image_canvas = None        # 左侧面板的画布对象（支持绘制）
-result_label = None        # 右侧面板中显示处理结果的标签组件
 result_canvas = None       # 右侧面板的画布对象（显示结果）
 info_label = None          # 显示图片信息（如尺寸）的标签组件
 method_var = None          # 河岸处理方法选择的下拉框变量（noise/smooth/fractal/erosion/mixed）
 generate_terrain_var = None # 是否生成地形的复选框变量（True/False）
 terrain_type_var = None    # 地形类型选择的下拉框变量（选项一/选项二）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
-picture_processor = None   # 图片处理器实例对象，用于执行图片处理
 height_processor = None   # 高度处理器实例对象，用于执行高度处理
 
 # 绘图相关全局变量
@@ -34,7 +31,7 @@ is_drawing_mode = False    # 是否处于绘制模式
 
 def create_main_window():
     """创建主窗口"""
-    global root, bank_processor, picture_processor, height_processor
+    global root, bank_processor, height_processor
     root = tk.Tk()    #创建一个主对象窗口
     root.title("地形生成器")    #设置窗口标题
     root.geometry("1200x600")    #设置窗口大小
@@ -42,9 +39,6 @@ def create_main_window():
     
     # 初始化河岸处理器
     bank_processor = RiverBankProcessor()    #初始化河岸处理器
-    
-    # 初始化图片处理器
-    picture_processor = PictureProcessor(bank_processor)    #初始化图片处理器
     
     # 初始化高度处理器
     height_processor = HeightProcessor()    #初始化高度处理器
@@ -66,7 +60,7 @@ def create_main_window():
 
 def create_left_panel(parent):
     """创建左侧面板（输入）"""
-    global image_label, image_canvas, info_label
+    global image_canvas, info_label
     # image_label: 用于显示用户上传的原始图片
     # image_canvas: 支持绘制的画布对象
     # info_label: 用于显示图片的基本信息（如尺寸）
@@ -165,9 +159,9 @@ def create_left_panel(parent):
     image_canvas.bind("<Configure>", maintain_aspect_ratio)
     
     # 图片标签（初始显示）
-    image_label = tk.Label(image_canvas, text="请选择一张图片或开始绘制河流", bg='#F5F5F5', fg='gray')
+    placeholder_label = tk.Label(image_canvas, text="请选择一张图片或开始绘制河流", bg='#F5F5F5', fg='gray')
     # 标签位置会随着画布大小动态调整
-    image_canvas.label_window = image_canvas.create_window(0, 0, window=image_label)
+    image_canvas.label_window = image_canvas.create_window(0, 0, window=placeholder_label)
     
     # 更新标签位置到画布中心
     def update_label_position(event=None):
@@ -440,9 +434,9 @@ def create_right_panel(parent):
     result_canvas.bind("<Configure>", maintain_result_aspect_ratio)
     
     # 结果图片标签
-    result_label = tk.Label(result_canvas, text="处理结果将显示在这里", bg='#F5F5F5', fg='gray')
+    result_placeholder_label = tk.Label(result_canvas, text="处理结果将显示在这里", bg='#F5F5F5', fg='gray')
     # 标签位置会随着画布大小动态调整
-    result_canvas.label_window = result_canvas.create_window(0, 0, window=result_label)
+    result_canvas.label_window = result_canvas.create_window(0, 0, window=result_placeholder_label)
     
     # 更新标签位置到画布中心
     def update_result_label_position(event=None):
@@ -634,7 +628,7 @@ def check_canvas_has_lines(canvas):
 
 def get_canvas_image(canvas_widget):
     """
-    获取画布中显示的图像内容（直接使用全局变量）
+    获取右侧！！！画布中显示的图像内容（直接使用全局变量）
     ================================================
     直接返回全局变量中存储的图像，避免截图导致的DPI和坐标问题。
     这种方法完全准确，且获取的是原始分辨率的图像。
@@ -725,70 +719,6 @@ def save_result():
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
-def get_base_image_from_canvas():
-    """
-    从左侧画布获取底图图像（数据重建方式）
-    =========================================
-    通过重建画布上的所有元素生成图像，支持导入的图片和绘制的线条。
-    
-    返回：
-        np.ndarray: OpenCV格式的图像（BGR），如果失败返回None
-    """
-    global image_canvas, original_image
-    
-    # 检测画框中是否有内容
-    if not check_canvas_has_content(image_canvas):
-        return None
-    
-    try:
-        # 更新画布
-        image_canvas.update()
-        
-        # 获取画布尺寸
-        canvas_width = image_canvas.winfo_width()
-        canvas_height = image_canvas.winfo_height()
-        
-        # 检查是否有绘制的线条
-        has_lines = check_canvas_has_lines(image_canvas)
-        
-        # 如果有导入的图片且没有绘制线条，直接使用original_image
-        if original_image is not None and not has_lines:
-            # 调整尺寸匹配画布
-            base_image = cv2.resize(original_image, (canvas_width, canvas_height))
-            return base_image
-        
-        # 如果有线条或需要合成，重建图像
-        # 创建白色背景图像（或使用导入的图片作为背景）
-        if original_image is not None and has_lines:
-            # 有图片又有线条：使用图片作为背景
-            base_image = cv2.resize(original_image, (canvas_width, canvas_height))
-        else:
-            # 只有线条：使用白色背景
-            base_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
-        
-        # 获取画布上的所有线条并绘制
-        if has_lines:
-            items = image_canvas.find_all()
-            for item in items:
-                if image_canvas.type(item) == "line":
-                    coords = image_canvas.coords(item)
-                    # 获取线条宽度
-                    width_str = image_canvas.itemcget(item, 'width')
-                    width = int(float(width_str)) if width_str else 1
-                    
-                    # 绘制线条的每一段
-                    if len(coords) >= 4:
-                        for i in range(0, len(coords)-2, 2):
-                            x1, y1 = int(coords[i]), int(coords[i+1])
-                            x2, y2 = int(coords[i+2]), int(coords[i+3])
-                            cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
-        
-        return base_image
-        
-    except Exception as e:
-        print(f"获取底图时出错: {str(e)}")
-        return None
-
 def save_base_image():
     """
     保存底图（采用图像重建方式）
@@ -796,8 +726,8 @@ def save_base_image():
     获取左侧画布的底图并保存到文件。
     支持导入的图片、绘制的线条，或两者的组合。
     """
-    # 获取底图图像
-    base_image = get_base_image_from_canvas()
+    # 使用完成绘制函数获取左侧画布图像
+    base_image = finish_drawing_mode()
     
     if base_image is None:
         messagebox.showwarning("提示", "画框中没有内容，请先导入图片或绘制河流")
