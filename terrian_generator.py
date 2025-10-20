@@ -2,9 +2,10 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import cv2
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageTk, ImageGrab
 from river_bank_processor import RiverBankProcessor
 from picture_processor import PictureProcessor
+from height_processor import HeightProcessor
 
 # 全局变量存储图片数据
 original_image = None      # 存储用户上传的原始图片（OpenCV格式）
@@ -22,6 +23,7 @@ generate_terrain_var = None # 是否生成地形的复选框变量（True/False�
 terrain_type_var = None    # 地形类型选择的下拉框变量（选项一/选项二）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
 picture_processor = None   # 图片处理器实例对象，用于执行图片处理
+height_processor = None   # 高度处理器实例对象，用于执行高度处理
 
 # 绘图相关全局变量
 is_drawing = False         # 是否正在绘制
@@ -43,6 +45,9 @@ def create_main_window():
     
     # 初始化图片处理器
     picture_processor = PictureProcessor(bank_processor)    #初始化图片处理器
+    
+    # 初始化高度处理器
+    height_processor = HeightProcessor()    #初始化高度处理器
     
     # 创建可拖动的分隔面板（PanedWindow）
     paned_window = tk.PanedWindow(
@@ -264,6 +269,25 @@ def create_right_panel(parent):
             # 隐藏地形类型说明
             terrain_desc_frame.pack_forget()
     
+# 地形生成按钮（放在处理方法和生成地形复选框之间）
+    def on_terrain_process_click():
+        """地形生成按钮点击事件（占位函数）"""
+        # TODO: 实现地形处理逻辑
+        pass
+    
+    terrain_process_btn = tk.Button(
+        right_controls,
+        text="地形生成",
+        command=on_terrain_process_click,
+        font=('微软雅黑', 12),
+        bg='#4CAF50',
+        fg='white',
+        padx=20,
+        pady=5,
+        state=tk.NORMAL
+    )
+    terrain_process_btn.pack(side=tk.LEFT, padx=(0, 10))
+    
     # 处理方法选择
     method_frame = tk.Frame(right_controls, bg='white')
     method_frame.pack(side=tk.LEFT, padx=(0, 10))
@@ -296,50 +320,16 @@ def create_right_panel(parent):
         global processed_image, original_image
         
         # 检测左侧画框中是否有内容
-        has_content = False
-        has_lines = False
-        items = image_canvas.find_all()
-        for item in items:
-            item_type = image_canvas.type(item)
-            if item_type == "line":
-                has_lines = True
-                has_content = True
-                break
-            elif item_type == "image":
-                has_content = True
-        
-        # 如果没有内容，提示用户
-        if not has_content:
+        if not check_canvas_has_content(image_canvas):
             messagebox.showwarning("提示", "左侧画框中没有内容，请先导入图片或绘制河流")
             return
+        
+        has_lines = check_canvas_has_lines(image_canvas)
         
         # 如果有绘制内容但还没有生成original_image，先生成
         if has_lines and (original_image is None or is_drawing_mode):
             # 自动结束绘制模式并生成图片
-            if is_drawing_mode:
-                finish_drawing_mode()
-            
-            # 如果finish_drawing_mode没有生成，手动生成
-            if original_image is None:
-                image_canvas.update()
-                canvas_width = image_canvas.winfo_width()
-                canvas_height = image_canvas.winfo_height()
-                
-                # 创建白色背景图像
-                original_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
-                
-                # 获取画布上的所有绘制内容
-                items = image_canvas.find_all()
-                for item in items:
-                    if image_canvas.type(item) == "line":
-                        coords = image_canvas.coords(item)
-                        width_str = image_canvas.itemcget(item, 'width')
-                        width = int(float(width_str)) if width_str else 3
-                        if len(coords) >= 4:
-                            for i in range(0, len(coords)-2, 2):
-                                x1, y1 = int(coords[i]), int(coords[i+1])
-                                x2, y2 = int(coords[i+2]), int(coords[i+3])
-                                cv2.line(original_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+            finish_drawing_mode()
         
         # 调用处理函数
         processed_image = picture_processor.process_image(
@@ -353,7 +343,7 @@ def create_right_panel(parent):
     
     process_btn = tk.Button(
         right_controls, 
-        text="开始生成", 
+        text="河岸生成", 
         command=on_process_click,
         font=('微软雅黑', 12),
         bg='#2196F3',
@@ -505,10 +495,33 @@ def upload_image():
     
     if file_path:
         try:
-            # 读取图片
-            original_image = cv2.imread(file_path)
+            # 方法1：尝试使用cv2读取（处理路径中的中文字符）
+            # 使用numpy和imdecode来支持中文路径
+            with open(file_path, 'rb') as f:
+                file_data = np.frombuffer(f.read(), np.uint8)
+                original_image = cv2.imdecode(file_data, cv2.IMREAD_COLOR)
+            
+            # 如果cv2失败，尝试使用PIL读取
             if original_image is None:
-                messagebox.showerror("错误", "无法读取图片文件")
+                from PIL import Image as PILImage
+                pil_image = PILImage.open(file_path)
+                
+                # 如果是RGBA模式（有透明通道），转换为RGB
+                if pil_image.mode == 'RGBA':
+                    # 创建白色背景
+                    background = PILImage.new('RGB', pil_image.size, (255, 255, 255))
+                    # 将PNG粘贴到白色背景上
+                    background.paste(pil_image, mask=pil_image.split()[3])  # 使用alpha通道作为mask
+                    pil_image = background
+                elif pil_image.mode != 'RGB':
+                    # 其他模式统一转换为RGB
+                    pil_image = pil_image.convert('RGB')
+                
+                # 转换为OpenCV格式（RGB -> BGR）
+                original_image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
+            
+            if original_image is None:
+                messagebox.showerror("错误", "无法读取图片文件，请确认文件格式是否正确")
                 return
             
             # 显示图片到画布
@@ -519,7 +532,24 @@ def upload_image():
             info_label.config(text=f"尺寸: {width}x{height} 像素")
             
         except Exception as e:
-            messagebox.showerror("错误", f"读取图片时出错: {str(e)}")
+            messagebox.showerror("错误", f"读取图片时出错: {str(e)}\n请确认图片格式是否正确")
+
+def check_canvas_has_content(canvas):
+    """检查画布是否有内容"""
+    items = canvas.find_all()
+    for item in items:
+        item_type = canvas.type(item)
+        if item_type in ("line", "image"):
+            return True
+    return False
+
+def check_canvas_has_lines(canvas):
+    """检查画布是否有绘制的线条"""
+    items = canvas.find_all()
+    for item in items:
+        if canvas.type(item) == "line":
+            return True
+    return False
 
 def display_image_on_canvas(image, canvas_widget):
     """在画布中显示图片（动态居中）"""
@@ -556,15 +586,7 @@ def save_result():
     global result_canvas
     
     # 检测结果画布中是否有内容
-    has_content = False
-    items = result_canvas.find_all()
-    for item in items:
-        item_type = result_canvas.type(item)
-        if item_type == "line" or item_type == "image":
-            has_content = True
-            break
-    
-    if not has_content:
+    if not check_canvas_has_content(result_canvas):
         messagebox.showwarning("警告", "没有可保存的结果，请先点击'开始生成'")
         return
     
@@ -591,10 +613,7 @@ def save_result():
             x1 = x + result_canvas.winfo_width()
             y1 = y + result_canvas.winfo_height()
             
-            print(f"结果画布位置: ({x}, {y}) 到 ({x1}, {y1})")  # 调试信息
-            
             # 截取画框区域的内容
-            from PIL import ImageGrab
             screenshot = ImageGrab.grab(bbox=(x, y, x1, y1))
             
             # 保存图片
@@ -608,16 +627,7 @@ def save_base_image():
     global image_canvas
     
     # 检测画框中是否有内容
-    has_content = False
-    items = image_canvas.find_all()
-    for item in items:
-        item_type = image_canvas.type(item)
-        if item_type == "line" or item_type == "image":
-            has_content = True
-            break
-    
-    # 如果没有内容，提示用户
-    if not has_content:
+    if not check_canvas_has_content(image_canvas):
         messagebox.showwarning("提示", "画框中没有内容，请先导入图片或绘制河流")
         return
     
@@ -689,7 +699,6 @@ def save_base_image():
                                 cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
             
             # 转换为PIL图片并保存
-            from PIL import Image
             pil_image = Image.fromarray(cv2.cvtColor(base_image, cv2.COLOR_BGR2RGB))
             pil_image.save(file_path)
             
@@ -699,37 +708,51 @@ def save_base_image():
 
 def start_drawing_mode():
     """开始绘制模式"""
-    global is_drawing_mode, image_canvas, image_label
+    global is_drawing_mode
     
     is_drawing_mode = True
-    # 隐藏提示文字
+    # 清空画布
     image_canvas.delete("all")
 
 def finish_drawing_mode():
-    """完成绘制模式"""
+    """
+    完成绘制模式并生成图像
+    
+    Returns:
+        np.ndarray: 生成的图像（OpenCV格式），如果失败返回None
+    """
     global is_drawing_mode, original_image
     
     is_drawing_mode = False
     
     # 获取画布内容并转换为图像
     image_canvas.update()
-    
-    # 获取画布尺寸
     canvas_width = image_canvas.winfo_width()
     canvas_height = image_canvas.winfo_height()
     
     # 创建白色背景图像
-    original_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
+    generated_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
     
     # 获取画布上的所有绘制内容
     items = image_canvas.find_all()
     for item in items:
         if image_canvas.type(item) == "line":
             coords = image_canvas.coords(item)
+            # 获取线条宽度（保留原始画笔大小）
+            width_str = image_canvas.itemcget(item, 'width')
+            width = int(float(width_str)) if width_str else 3
+            # 绘制所有线段（不只是前4个点）
             if len(coords) >= 4:
-                x1, y1, x2, y2 = coords[:4]
-                # 在OpenCV图像上绘制黑色线条
-                cv2.line(original_image, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 0), 3)
+                for i in range(0, len(coords)-2, 2):
+                    x1, y1 = int(coords[i]), int(coords[i+1])
+                    x2, y2 = int(coords[i+2]), int(coords[i+3])
+                    cv2.line(generated_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+    
+    # 更新全局变量
+    original_image = generated_image
+    
+    # 返回生成的图像
+    return generated_image
 
 def update_brush_size(value):
     """更新画笔大小"""
@@ -771,11 +794,11 @@ def canvas_stop_drawing(event):
 
 def clear_canvas():
     """清空画布"""
-    global image_canvas, is_drawing_mode
+    global is_drawing_mode, original_image
     image_canvas.delete("all")
-    # 如果正在绘制模式，退出绘制模式
-    if is_drawing_mode:
-        finish_drawing_mode()
+    # 清空图片数据并退出绘制模式
+    original_image = None
+    is_drawing_mode = False
 
 def main():
     """主函数"""

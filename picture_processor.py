@@ -112,15 +112,18 @@ class PictureProcessor:
             result_canvas: 结果画布
             method_var: 处理方法变量
             is_drawing_mode: 是否正在绘制
-            finish_drawing_mode_func: 完成绘制模式的函数
+            finish_drawing_mode_func: 完成绘制模式的函数，返回生成的图像
             display_func: 显示函数
             
         Returns:
             处理后的图片，如果失败则返回None
         """
-        # 如果正在绘制模式，自动结束绘制
+        # 如果正在绘制模式，自动结束绘制并获取生成的图像
         if is_drawing_mode:
-            finish_drawing_mode_func()
+            generated_image = finish_drawing_mode_func()
+            # 如果成功生成图像，使用生成的图像
+            if generated_image is not None:
+                original_image = generated_image
         
         if original_image is None:
             messagebox.showwarning("警告", "请先选择一张图片或绘制河流")
@@ -137,8 +140,6 @@ class PictureProcessor:
             
             # 显示结果到画布
             display_func(processed_image, result_canvas)
-            
-            messagebox.showinfo("成功", "黑色边界提取完成！")
             
             return processed_image
             
