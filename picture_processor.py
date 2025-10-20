@@ -36,72 +36,201 @@ class PictureProcessor:
                 - center_line: 中心线点数组 [(x1, y1), (x2, y2), ...]
                 - lower_boundary: 下边界点数组 [(x1, y1), (x2, y2), ...]
             如果提取失败，返回 (None, None, None)
+        
+        算法原理（高效版本）：
+            1. 提取黑色区域的外轮廓
+            2. 使用距离变换快速提取中心线（脊线）
+            3. 简化并排序中心线点
+            4. 基于中心线将轮廓分成两侧（向量化计算）
         """
         if drawing_image is None:
             return None, None, None
         
         try:
-            # 1. 转换为灰度图像
+            # ============================================================
+            # 步骤1: 图像预处理
+            # ============================================================
             gray = cv2.cvtColor(drawing_image, cv2.COLOR_BGR2GRAY)
-            
-            # 2. 二值化：提取黑色区域
             _, black_mask = cv2.threshold(gray, self.black_threshold, 255, cv2.THRESH_BINARY_INV)
             
-            # 3. 形态学操作，去除噪声
-            kernel = np.ones((5, 5), np.uint8)
+            # 形态学操作，去除噪声
+            kernel = np.ones((3, 3), np.uint8)
             black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
             black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
             
-            # 4. 查找轮廓
+            # ============================================================
+            # 步骤2: 提取轮廓
+            # ============================================================
             contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             
             if len(contours) == 0:
                 return None, None, None
             
-            # 5. 找到最大的黑色区域（假设是河流）
+            # 找到最大的黑色区域
             largest_contour = max(contours, key=cv2.contourArea)
             
-            # 检查面积是否足够大
             if cv2.contourArea(largest_contour) < self.min_area:
                 return None, None, None
             
-            # 6. 获取黑色区域的边界框
-            x, y, w, h = cv2.boundingRect(largest_contour)
+            # 转换轮廓为标准格式（降采样减少点数）
+            epsilon = 0.5  # 降采样参数
+            approx_contour = cv2.approxPolyDP(largest_contour, epsilon, False)
+            contour_points = approx_contour.reshape(-1, 2)
             
-            # 7. 逐列扫描，提取上下边界
-            upper_boundary = []
-            lower_boundary = []
+            # ============================================================
+            # 步骤3: 快速提取中心线（使用距离变换）
+            # ============================================================
+            # 距离变换：计算每个前景点到最近边界的距离
+            dist_transform = cv2.distanceTransform(black_mask, cv2.DIST_L2, 5)
             
-            for col in range(x, x + w):
-                # 提取当前列的黑色像素
-                column_mask = black_mask[:, col]
-                black_pixels = np.where(column_mask > 0)[0]
+            # 找到距离变换的局部最大值（脊线 = 中心线）
+            # 使用形态学膨胀找局部最大值
+            kernel_ridge = np.ones((3, 3), np.uint8)
+            dilated = cv2.dilate(dist_transform, kernel_ridge)
+            
+            # 局部最大值点就是中心线
+            ridge_mask = (dist_transform == dilated) & (dist_transform > 0)
+            
+            # 提取中心线点
+            center_points_yx = np.column_stack(np.where(ridge_mask))
+            
+            if len(center_points_yx) == 0:
+                # 中心线提取失败，使用质心
+                M = cv2.moments(black_mask)
+                if M["m00"] != 0:
+                    cx = int(M["m10"] / M["m00"])
+                    cy = int(M["m01"] / M["m00"])
+                    center_line = np.array([[cx, cy]])
+                else:
+                    return None, None, None
+            else:
+                # 转换为(x, y)格式
+                center_points = np.column_stack([center_points_yx[:, 1], center_points_yx[:, 0]])
                 
-                if len(black_pixels) > 0:
-                    # 上边界：最小的y坐标
-                    upper_y = black_pixels[0]
-                    upper_boundary.append([col, upper_y])
-                    
-                    # 下边界：最大的y坐标
-                    lower_y = black_pixels[-1]
-                    lower_boundary.append([col, lower_y])
+                # 降采样中心线（每隔N个点取一个）
+                if len(center_points) > 100:
+                    step = len(center_points) // 100
+                    center_points = center_points[::step]
+                
+                # 快速排序（使用贪心最近邻，限制搜索次数）
+                center_line = self._fast_sort_points(center_points)
             
-            # 8. 转换为numpy数组
-            upper_boundary = np.array(upper_boundary) if len(upper_boundary) > 0 else None
-            lower_boundary = np.array(lower_boundary) if len(lower_boundary) > 0 else None
+            # ============================================================
+            # 步骤4: 向量化分离轮廓边界（高效版本）
+            # ============================================================
+            # 预计算中心线切线和法线
+            tangents = self._compute_tangents(center_line)
+            normals = np.column_stack([-tangents[:, 1], tangents[:, 0]])
             
-            # 9. 计算中心线（上下边界的中点）
-            center_line = None
-            if upper_boundary is not None and lower_boundary is not None:
-                if len(upper_boundary) == len(lower_boundary):
-                    center_line = (upper_boundary + lower_boundary) / 2.0
-                    center_line = center_line.astype(np.int32)
+            # 向量化计算：每个轮廓点到中心线的最近点
+            side1_boundary = []
+            side2_boundary = []
+            
+            # 批量处理（减少循环次数）
+            for contour_point in contour_points:
+                # 找最近中心点（向量化）
+                distances = np.sum((center_line - contour_point) ** 2, axis=1)
+                nearest_idx = np.argmin(distances)
+                
+                # 计算侧面
+                vec = contour_point - center_line[nearest_idx]
+                side = np.dot(vec, normals[nearest_idx])
+                
+                if side >= 0:
+                    side1_boundary.append(contour_point)
+                else:
+                    side2_boundary.append(contour_point)
+            
+            # 转换为numpy数组
+            upper_boundary = np.array(side1_boundary, dtype=np.int32) if len(side1_boundary) > 0 else None
+            lower_boundary = np.array(side2_boundary, dtype=np.int32) if len(side2_boundary) > 0 else None
             
             return upper_boundary, center_line, lower_boundary
             
         except Exception as e:
             print(f"提取河流边界时出错: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return None, None, None
+    
+    def _fast_sort_points(self, points):
+        """
+        快速排序点（贪心最近邻，优化版）
+        ===================================
+        使用最近邻算法对点进行排序，限制最大迭代次数以提高速度。
+        
+        Args:
+            points: 未排序的点数组 [(x1, y1), (x2, y2), ...]
+        
+        Returns:
+            np.ndarray: 排序后的点数组
+        """
+        if len(points) <= 1:
+            return points
+        
+        # 找到起点：选择最左上角的点
+        start_idx = np.argmin(points[:, 0] + points[:, 1] * 0.1)
+        
+        sorted_points = [points[start_idx]]
+        remaining_mask = np.ones(len(points), dtype=bool)
+        remaining_mask[start_idx] = False
+        
+        # 贪心最近邻排序（限制最大点数）
+        max_points = min(len(points), 200)  # 最多200个点
+        
+        while np.any(remaining_mask) and len(sorted_points) < max_points:
+            current_point = sorted_points[-1]
+            remaining_points = points[remaining_mask]
+            
+            # 找到最近的点（向量化计算）
+            distances = np.sum((remaining_points - current_point) ** 2, axis=1)
+            nearest_local_idx = np.argmin(distances)
+            
+            # 转换为原始索引
+            remaining_indices = np.where(remaining_mask)[0]
+            nearest_idx = remaining_indices[nearest_local_idx]
+            
+            # 添加最近的点
+            sorted_points.append(points[nearest_idx])
+            remaining_mask[nearest_idx] = False
+        
+        return np.array(sorted_points, dtype=np.int32)
+    
+    def _compute_tangents(self, points):
+        """
+        计算点序列的切线方向（向量化）
+        ================================
+        
+        Args:
+            points: 点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+        
+        Returns:
+            np.ndarray: 归一化切线数组，shape=(N, 2)
+        """
+        n = len(points)
+        tangents = np.zeros((n, 2), dtype=np.float32)
+        
+        if n == 1:
+            # 只有一个点，返回水平方向
+            tangents[0] = [1.0, 0.0]
+            return tangents
+        
+        # 首点：使用前向差分
+        tangents[0] = points[1] - points[0]
+        
+        # 中间点：使用中心差分（向量化）
+        if n > 2:
+            tangents[1:-1] = points[2:] - points[:-2]
+        
+        # 末点：使用后向差分
+        tangents[-1] = points[-1] - points[-2]
+        
+        # 归一化（向量化）
+        lengths = np.linalg.norm(tangents, axis=1, keepdims=True)
+        lengths[lengths == 0] = 1.0  # 避免除以零
+        tangents = tangents / lengths
+        
+        return tangents
     
     def perturb_centerline_with_normal(self, 
                                        center_line,              # 输入的中心线点数组
@@ -339,75 +468,6 @@ class PictureProcessor:
             # ============================================================
             print(f"扰动中心线时出错: {str(e)}")
             return center_line  # 确保函数总能返回有效结果
-    
-    def draw_river_boundaries(self, image, upper_boundary, center_line, lower_boundary,
-                              upper_color=(255, 0, 0), 
-                              lower_color=(0, 0, 255), 
-                              center_color=(0, 255, 0),
-                              line_width=1):
-        """
-        在图像上绘制河流边界
-        ====================
-        在指定图像上绘制上边界、下边界和中心线。
-        
-        Args:
-            image: 输入图像（OpenCV格式，BGR），作为绘制的背景
-            upper_boundary: 上边界点数组 [(x1, y1), (x2, y2), ...]
-            center_line: 中心线点数组 [(x1, y1), (x2, y2), ...]
-            lower_boundary: 下边界点数组 [(x1, y1), (x2, y2), ...]
-            upper_color: 上边界颜色（BGR格式），默认蓝色(255, 0, 0)
-            lower_color: 下边界颜色（BGR格式），默认红色(0, 0, 255)
-            center_color: 中心线颜色（BGR格式），默认绿色(0, 255, 0)
-            line_width: 线条宽度，默认2像素
-        
-        Returns:
-            np.ndarray: 绘制了边界的图像（OpenCV格式，BGR）
-        
-        使用示例：
-            # 创建白色背景
-            output_image = np.ones_like(input_image) * 255
-            
-            # 绘制边界
-            result = picture_processor.draw_river_boundaries(
-                output_image, 
-                upper_boundary, 
-                center_line, 
-                lower_boundary
-            )
-        """
-        if image is None:
-            return None
-        
-        # 创建图像的副本，避免修改原图
-        output_image = image.copy()
-        
-        try:
-            # 绘制上边界
-            if upper_boundary is not None and len(upper_boundary) > 1:
-                for i in range(len(upper_boundary) - 1):
-                    pt1 = tuple(upper_boundary[i])
-                    pt2 = tuple(upper_boundary[i + 1])
-                    cv2.line(output_image, pt1, pt2, upper_color, line_width)
-            
-            # 绘制下边界
-            if lower_boundary is not None and len(lower_boundary) > 1:
-                for i in range(len(lower_boundary) - 1):
-                    pt1 = tuple(lower_boundary[i])
-                    pt2 = tuple(lower_boundary[i + 1])
-                    cv2.line(output_image, pt1, pt2, lower_color, line_width)
-            
-            # 绘制中心线
-            if center_line is not None and len(center_line) > 1:
-                for i in range(len(center_line) - 1):
-                    pt1 = tuple(center_line[i])
-                    pt2 = tuple(center_line[i + 1])
-                    cv2.line(output_image, pt1, pt2, center_color, line_width)
-            
-            return output_image
-            
-        except Exception as e:
-            print(f"绘制河流边界时出错: {str(e)}")
-            return image
     
     def regenerate_boundaries_from_perturbed_center(self, 
                                                      upper_boundary, 

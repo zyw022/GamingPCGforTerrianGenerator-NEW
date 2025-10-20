@@ -333,24 +333,26 @@ def create_right_panel(parent):
     
     tk.Label(method_frame, text="处理方法:", bg='white', font=('微软雅黑', 10)).pack(side=tk.LEFT, padx=(0, 5))
     
-    method_var = tk.StringVar(value="mixed")
+    method_var = tk.StringVar(value="original")
     method_combo = ttk.Combobox(
         method_frame, 
         textvariable=method_var,
-        values=["noise", "smooth", "fractal", "erosion", "mixed"],
+        values=["original", "boundary", "折线扰动", "贝塞尔曲线", "三次样条", "移动平均", "高斯滤波"],
         state="readonly",
-        width=12,
+        width=15,
         font=('微软雅黑', 9)
     )
     method_combo.pack(side=tk.LEFT)
     
     # 处理方法说明字典（提前定义）
     method_descriptions = {
-        "noise": "噪声扰动：为河岸边界添加随机噪声，创造自然的不规则形状",
-        "smooth": "贝塞尔平滑：使用样条曲线平滑河岸线条，使其更加流畅自然",
-        "fractal": "分形细分：通过分形算法细分边界，增加河岸的细节层次",
-        "erosion": "侵蚀模拟：模拟真实的河流侵蚀过程，生成更真实的河岸形态",
-        "mixed": "混合方法：综合多种算法的优势，提供最佳的自然化效果"
+        "original": "输出原图：直接输出左侧的原始图像，不做任何处理",
+        "boundary": "输出边界与中心线：提取黑色区域的上边界、中心线、下边界，以不同颜色显示",
+        "折线扰动": "像素-折线扰动：通过选择关键点并沿法线方向扰动，生成网格化的自然河流区域",
+        "贝塞尔曲线": "像素-贝塞尔曲线：使用贝塞尔曲线平滑中心线，生成流畅的河流形态",
+        "三次样条": "像素-三次样条插值：使用三次样条插值生成平滑曲线，保证曲线经过所有控制点",
+        "移动平均": "像素-移动平均：使用移动平均算法对中心线进行平滑处理",
+        "高斯滤波": "像素-高斯滤波：使用高斯滤波器对中心线进行平滑，去除噪声"
     }
     
     # 处理按钮
@@ -375,24 +377,37 @@ def create_right_panel(parent):
         
         # 根据不同的处理方法调用不同的处理函数
         try:
-            if method == "noise":
-                # 调用噪声扰动法（传入picture_processor）
+            if method == "original":
+                # 输出原图：直接显示原始图像
+                processed_image = original_image.copy()
+                
+            elif method == "boundary":
+                # 输出边界与中心线：提取并绘制边界
+                processed_image = bank_processor.process_with_boundary(original_image, picture_processor)
+                
+            elif method == "折线扰动":
+                # 像素-折线扰动：使用折线扰动算法（原noise方法）
                 processed_image = bank_processor.process_with_noise(original_image, picture_processor)
-            elif method == "smooth":
-                # 调用贝塞尔平滑法
-                processed_image = bank_processor.process_with_smooth(original_image)
-            elif method == "fractal":
-                # 调用分形细分法
-                processed_image = bank_processor.process_with_fractal(original_image)
-            elif method == "erosion":
-                # 调用侵蚀模拟法
-                processed_image = bank_processor.process_with_erosion(original_image)
-            elif method == "mixed":
-                # 调用混合方法
-                processed_image = bank_processor.process_with_mixed(original_image)
+                
+            elif method == "贝塞尔曲线":
+                # 像素-贝塞尔曲线：使用贝塞尔曲线平滑
+                processed_image = bank_processor.process_with_bezier(original_image, picture_processor)
+                
+            elif method == "三次样条":
+                # 像素-三次样条插值：使用三次样条平滑
+                processed_image = bank_processor.process_with_cubic_spline(original_image, picture_processor)
+                
+            elif method == "移动平均":
+                # 像素-移动平均：使用移动平均平滑
+                processed_image = bank_processor.process_with_moving_average(original_image, picture_processor)
+                
+            elif method == "高斯滤波":
+                # 像素-高斯滤波：使用高斯滤波平滑
+                processed_image = bank_processor.process_with_gaussian(original_image, picture_processor)
+                
             else:
-                # 默认使用混合方法
-                processed_image = bank_processor.process_with_mixed(original_image)
+                # 默认使用原图
+                processed_image = original_image.copy()
             
             # 显示处理结果
             if processed_image is not None:
@@ -472,19 +487,21 @@ def create_right_panel(parent):
     method_desc_frame = tk.Frame(right_frame, bg='white')
     method_desc_frame.pack(fill=tk.X, padx=10, pady=(10, 5))
     
-    # 方法名称中文映射
+    # 方法名称映射
     method_names = {
-        "noise": "noise：噪声扰动",
-        "smooth": "smooth：贝塞尔平滑",
-        "fractal": "fractal：分形细分",
-        "erosion": "erosion：侵蚀模拟",
-        "mixed": "mixed：混合方法"
+        "original": "输出原图",
+        "boundary": "输出边界与中心线",
+        "折线扰动": "像素-折线扰动",
+        "贝塞尔曲线": "像素-贝塞尔曲线",
+        "三次样条": "像素-三次样条插值",
+        "移动平均": "像素-移动平均",
+        "高斯滤波": "像素-高斯滤波"
     }
     
     # 标题（显示当前方法）
     method_title_label = tk.Label(
         method_desc_frame,
-        text=f"处理方法 - {method_names['mixed']}",
+        text=f"处理方法 - {method_names['original']}",
         bg='white',
         fg='black',
         font=('微软雅黑', 10, 'bold')
@@ -494,7 +511,7 @@ def create_right_panel(parent):
     # 说明内容
     method_desc_label = tk.Label(
         method_desc_frame,
-        text=method_descriptions["mixed"],
+        text=method_descriptions["original"],
         bg='white',
         fg='#555',
         font=('微软雅黑', 9),

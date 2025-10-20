@@ -98,16 +98,37 @@ class RiverBankProcessor:
         
         # 如果没有提供picture_processor，直接返回原图
         if picture_processor is None:
+            print("错误：需要提供picture_processor实例")
             return image
         
         try:
+            print("=" * 60)
+            print("开始噪声扰动法处理流程")
+            print("=" * 60)
+            
+            # ========================================================
             # 步骤1: 提取河流边界
+            # ========================================================
+            print("\n[步骤1/6] 提取河流边界...")
             upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
             
             if upper_boundary is None or center_line is None or lower_boundary is None:
+                print("错误：未能提取到河流边界")
                 return image
             
+            print(f"✓ 成功提取边界")
+            print(f"  - 上边界点数: {len(upper_boundary)}")
+            print(f"  - 中心线点数: {len(center_line)}")
+            print(f"  - 下边界点数: {len(lower_boundary)}")
+            
+            # ========================================================
             # 步骤2: 对中心线进行扰动处理
+            # ========================================================
+            print(f"\n[步骤2/6] 扰动中心线...")
+            print(f"  - 内部点数: {num_mid_points}")
+            print(f"  - 偏移范围: [{offset_min}, {offset_max}]")
+            print(f"  - 均匀度: {segment_uniformity}")
+            
             perturbed_center_line = picture_processor.perturb_centerline_with_normal(
                 center_line,
                 num_mid_points=num_mid_points,
@@ -167,74 +188,113 @@ class RiverBankProcessor:
         except Exception as e:
             return image
     
-    def process_with_smooth(self, image):
+    def process_with_boundary(self, image, picture_processor=None):
         """
-        使用贝塞尔平滑法处理图像
-        =========================
-        接受右侧画框中的图像，提取河流边界，应用贝塞尔平滑算法，
-        返回处理后的图像。
+        输出边界与中心线
+        ================
+        提取黑色区域的上边界、中心线、下边界，并以不同颜色显示。
         
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
+            picture_processor (PictureProcessor): 图片处理器实例
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
         """
-        # 占位实现：直接返回输入图像
-        return image
+        if image is None or picture_processor is None:
+            return image
+        
+        try:
+            # 提取河流边界
+            upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
+            
+            # 检查提取结果（只需要upper_boundary和center_line不为None即可）
+            if upper_boundary is None or center_line is None:
+                return image
+            
+            # 创建白色背景
+            output_image = np.ones_like(image) * 255
+            
+            # 绘制上边界（一侧边界，蓝色）
+            if len(upper_boundary) > 1:
+                for i in range(len(upper_boundary) - 1):
+                    cv2.line(output_image, tuple(upper_boundary[i]), tuple(upper_boundary[i+1]), (255, 0, 0), 2)
+            
+            # 绘制下边界（另一侧边界，红色）
+            if lower_boundary is not None and len(lower_boundary) > 1:
+                for i in range(len(lower_boundary) - 1):
+                    cv2.line(output_image, tuple(lower_boundary[i]), tuple(lower_boundary[i+1]), (0, 0, 255), 2)
+            
+            # 绘制中心线（绿色）
+            if len(center_line) > 1:
+                for i in range(len(center_line) - 1):
+                    cv2.line(output_image, tuple(center_line[i]), tuple(center_line[i+1]), (0, 255, 0), 2)
+            
+            return output_image
+            
+        except Exception as e:
+            return image
     
-    def process_with_fractal(self, image):
+    def process_with_bezier(self, image, picture_processor=None):
         """
-        使用分形细分法处理图像
-        =======================
-        接受右侧画框中的图像，提取河流边界，应用分形细分算法，
-        返回处理后的图像。
+        像素-贝塞尔曲线
+        ================
+        使用贝塞尔曲线平滑中心线，生成流畅的河流形态。
         
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
+            picture_processor (PictureProcessor): 图片处理器实例
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
         """
-        # 占位实现：直接返回输入图像
-        return image
+        # TODO: 实现贝塞尔曲线平滑算法
+        return image if image is not None else None
     
-    def process_with_erosion(self, image):
+    def process_with_cubic_spline(self, image, picture_processor=None):
         """
-        使用侵蚀模拟法处理图像
-        =======================
-        接受右侧画框中的图像，提取河流边界，应用侵蚀模拟算法，
-        返回处理后的图像。
+        像素-三次样条插值
+        ==================
+        使用三次样条插值生成平滑曲线。
         
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
+            picture_processor (PictureProcessor): 图片处理器实例
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
         """
-        # 占位实现：直接返回输入图像
-        return image
+        # TODO: 实现三次样条插值算法
+        return image if image is not None else None
     
-    def process_with_mixed(self, image):
+    def process_with_moving_average(self, image, picture_processor=None):
         """
-        使用混合方法处理图像
-        =====================
-        接受右侧画框中的图像，提取河流边界，应用混合算法（综合多种方法），
-        返回处理后的图像。
+        像素-移动平均
+        ==============
+        使用移动平均算法对中心线进行平滑处理。
         
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
+            picture_processor (PictureProcessor): 图片处理器实例
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
-        
-        TODO: 实现完整的图像处理流程
         """
-        # 占位实现：直接返回输入图像
-        return image
+        # TODO: 实现移动平均平滑算法
+        return image if image is not None else None
+    
+    def process_with_gaussian(self, image, picture_processor=None):
+        """
+        像素-高斯滤波
+        ==============
+        使用高斯滤波器对中心线进行平滑。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+            picture_processor (PictureProcessor): 图片处理器实例
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        """
+        # TODO: 实现高斯滤波平滑算法
+        return image if image is not None else None
