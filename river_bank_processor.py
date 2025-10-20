@@ -235,7 +235,8 @@ class RiverBankProcessor:
         except Exception as e:
             return image
     
-    def process_with_bezier(self, image, picture_processor=None):
+    def process_with_bezier(self, image, picture_processor=None, bezier_degree=3, num_points=100, 
+                            distance_weight=1.0, grid_width=10):
         """
         像素-贝塞尔曲线
         ================
@@ -244,14 +245,82 @@ class RiverBankProcessor:
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
             picture_processor (PictureProcessor): 图片处理器实例
+            bezier_degree (int): 贝塞尔曲线次数，默认3（三次贝塞尔）
+            num_points (int): 输出曲线采样点数，默认100
+            distance_weight (float): 距离加权系数，默认1.0
+            grid_width (int): 网格宽度（像素），默认10
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
         """
-        # TODO: 实现贝塞尔曲线平滑算法
-        return image if image is not None else None
+        if image is None or picture_processor is None:
+            return image
+        
+        try:
+            # 步骤1: 提取河流边界
+            upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
+            
+            if upper_boundary is None or center_line is None or lower_boundary is None:
+                return image
+            
+            # 步骤2: 使用贝塞尔曲线平滑中心线
+            smoothed_center_line = picture_processor.smooth_centerline_bezier(
+                center_line,
+                bezier_degree=bezier_degree,
+                num_points=num_points
+            )
+            
+            if smoothed_center_line is None or len(smoothed_center_line) < 2:
+                return image
+            
+            # 步骤3: 根据平滑后的中心线重新生成上下边界
+            new_upper_boundary, new_lower_boundary = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper_boundary,
+                center_line,
+                lower_boundary,
+                smoothed_center_line,
+                distance_weight=distance_weight
+            )
+            
+            if new_upper_boundary is None or new_lower_boundary is None:
+                return image
+            
+            # 步骤4: 生成黑色河流区域
+            black_region_image = picture_processor.generate_river_region_from_boundaries(
+                new_upper_boundary,
+                new_lower_boundary,
+                image_width=image.shape[1],
+                image_height=image.shape[0]
+            )
+            
+            if black_region_image is None:
+                return image
+            
+            # 步骤5: 创建网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                black_region_image,
+                grid_width=grid_width
+            )
+            
+            if grid_image is None or grid_info is None:
+                return black_region_image
+            
+            # 步骤6: 找到相交网格并生成最终区域
+            result_image, contour, intersecting_cells = picture_processor.find_intersecting_grids_and_create_region(
+                black_region_image,
+                grid_info
+            )
+            
+            if result_image is None:
+                return black_region_image
+            
+            return result_image
+            
+        except Exception as e:
+            return image
     
-    def process_with_cubic_spline(self, image, picture_processor=None):
+    def process_with_cubic_spline(self, image, picture_processor=None, smoothing_factor=0, num_points=100,
+                                  distance_weight=1.0, grid_width=10):
         """
         像素-三次样条插值
         ==================
@@ -260,14 +329,82 @@ class RiverBankProcessor:
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
             picture_processor (PictureProcessor): 图片处理器实例
+            smoothing_factor (float): 平滑因子，默认0（精确插值）
+            num_points (int): 输出曲线采样点数，默认100
+            distance_weight (float): 距离加权系数，默认1.0
+            grid_width (int): 网格宽度（像素），默认10
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
         """
-        # TODO: 实现三次样条插值算法
-        return image if image is not None else None
+        if image is None or picture_processor is None:
+            return image
+        
+        try:
+            # 步骤1: 提取河流边界
+            upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
+            
+            if upper_boundary is None or center_line is None or lower_boundary is None:
+                return image
+            
+            # 步骤2: 使用三次样条插值平滑中心线
+            smoothed_center_line = picture_processor.smooth_centerline_cubic_spline(
+                center_line,
+                smoothing_factor=smoothing_factor,
+                num_points=num_points
+            )
+            
+            if smoothed_center_line is None or len(smoothed_center_line) < 2:
+                return image
+            
+            # 步骤3: 根据平滑后的中心线重新生成上下边界
+            new_upper_boundary, new_lower_boundary = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper_boundary,
+                center_line,
+                lower_boundary,
+                smoothed_center_line,
+                distance_weight=distance_weight
+            )
+            
+            if new_upper_boundary is None or new_lower_boundary is None:
+                return image
+            
+            # 步骤4: 生成黑色河流区域
+            black_region_image = picture_processor.generate_river_region_from_boundaries(
+                new_upper_boundary,
+                new_lower_boundary,
+                image_width=image.shape[1],
+                image_height=image.shape[0]
+            )
+            
+            if black_region_image is None:
+                return image
+            
+            # 步骤5: 创建网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                black_region_image,
+                grid_width=grid_width
+            )
+            
+            if grid_image is None or grid_info is None:
+                return black_region_image
+            
+            # 步骤6: 找到相交网格并生成最终区域
+            result_image, contour, intersecting_cells = picture_processor.find_intersecting_grids_and_create_region(
+                black_region_image,
+                grid_info
+            )
+            
+            if result_image is None:
+                return black_region_image
+            
+            return result_image
+            
+        except Exception as e:
+            return image
     
-    def process_with_moving_average(self, image, picture_processor=None):
+    def process_with_moving_average(self, image, picture_processor=None, window_size=5,
+                                   distance_weight=1.0, grid_width=10):
         """
         像素-移动平均
         ==============
@@ -276,14 +413,80 @@ class RiverBankProcessor:
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
             picture_processor (PictureProcessor): 图片处理器实例
+            window_size (int): 滑动窗口大小，默认5
+            distance_weight (float): 距离加权系数，默认1.0
+            grid_width (int): 网格宽度（像素），默认10
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
         """
-        # TODO: 实现移动平均平滑算法
-        return image if image is not None else None
+        if image is None or picture_processor is None:
+            return image
+        
+        try:
+            # 步骤1: 提取河流边界
+            upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
+            
+            if upper_boundary is None or center_line is None or lower_boundary is None:
+                return image
+            
+            # 步骤2: 使用移动平均平滑中心线
+            smoothed_center_line = picture_processor.smooth_centerline_moving_average(
+                center_line,
+                window_size=window_size
+            )
+            
+            if smoothed_center_line is None or len(smoothed_center_line) < 2:
+                return image
+            
+            # 步骤3: 根据平滑后的中心线重新生成上下边界
+            new_upper_boundary, new_lower_boundary = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper_boundary,
+                center_line,
+                lower_boundary,
+                smoothed_center_line,
+                distance_weight=distance_weight
+            )
+            
+            if new_upper_boundary is None or new_lower_boundary is None:
+                return image
+            
+            # 步骤4: 生成黑色河流区域
+            black_region_image = picture_processor.generate_river_region_from_boundaries(
+                new_upper_boundary,
+                new_lower_boundary,
+                image_width=image.shape[1],
+                image_height=image.shape[0]
+            )
+            
+            if black_region_image is None:
+                return image
+            
+            # 步骤5: 创建网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                black_region_image,
+                grid_width=grid_width
+            )
+            
+            if grid_image is None or grid_info is None:
+                return black_region_image
+            
+            # 步骤6: 找到相交网格并生成最终区域
+            result_image, contour, intersecting_cells = picture_processor.find_intersecting_grids_and_create_region(
+                black_region_image,
+                grid_info
+            )
+            
+            if result_image is None:
+                return black_region_image
+            
+            return result_image
+            
+        except Exception as e:
+            return image
     
-    def process_with_gaussian(self, image, picture_processor=None):
+    def process_with_gaussian(self, image, picture_processor=None, sigma=2.0,
+                             distance_weight=1.0, grid_width=10):
         """
         像素-高斯滤波
         ==============
@@ -292,9 +495,74 @@ class RiverBankProcessor:
         参数：
             image (np.ndarray): 输入图像（OpenCV格式，BGR）
             picture_processor (PictureProcessor): 图片处理器实例
+            sigma (float): 高斯核标准差，默认2.0
+            distance_weight (float): 距离加权系数，默认1.0
+            grid_width (int): 网格宽度（像素），默认10
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
         """
-        # TODO: 实现高斯滤波平滑算法
-        return image if image is not None else None
+        if image is None or picture_processor is None:
+            return image
+        
+        try:
+            # 步骤1: 提取河流边界
+            upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
+            
+            if upper_boundary is None or center_line is None or lower_boundary is None:
+                return image
+            
+            # 步骤2: 使用高斯滤波平滑中心线
+            smoothed_center_line = picture_processor.smooth_centerline_gaussian(
+                center_line,
+                sigma=sigma
+            )
+            
+            if smoothed_center_line is None or len(smoothed_center_line) < 2:
+                return image
+            
+            # 步骤3: 根据平滑后的中心线重新生成上下边界
+            new_upper_boundary, new_lower_boundary = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper_boundary,
+                center_line,
+                lower_boundary,
+                smoothed_center_line,
+                distance_weight=distance_weight
+            )
+            
+            if new_upper_boundary is None or new_lower_boundary is None:
+                return image
+            
+            # 步骤4: 生成黑色河流区域
+            black_region_image = picture_processor.generate_river_region_from_boundaries(
+                new_upper_boundary,
+                new_lower_boundary,
+                image_width=image.shape[1],
+                image_height=image.shape[0]
+            )
+            
+            if black_region_image is None:
+                return image
+            
+            # 步骤5: 创建网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                black_region_image,
+                grid_width=grid_width
+            )
+            
+            if grid_image is None or grid_info is None:
+                return black_region_image
+            
+            # 步骤6: 找到相交网格并生成最终区域
+            result_image, contour, intersecting_cells = picture_processor.find_intersecting_grids_and_create_region(
+                black_region_image,
+                grid_info
+            )
+            
+            if result_image is None:
+                return black_region_image
+            
+            return result_image
+            
+        except Exception as e:
+            return image

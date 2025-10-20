@@ -78,23 +78,43 @@ class PictureProcessor:
             contour_points = approx_contour.reshape(-1, 2)
             
             # ============================================================
-            # 步骤3: 快速提取中心线（使用距离变换）
+            # 步骤3: 快速提取中心线（改进版：确保单一连续路径）
             # ============================================================
-            # 距离变换：计算每个前景点到最近边界的距离
-            dist_transform = cv2.distanceTransform(black_mask, cv2.DIST_L2, 5)
+            # 方法：使用轮廓的中轴线采样
+            # 获取边界框
+            x, y, w, h = cv2.boundingRect(largest_contour)
             
-            # 找到距离变换的局部最大值（脊线 = 中心线）
-            # 使用形态学膨胀找局部最大值
-            kernel_ridge = np.ones((3, 3), np.uint8)
-            dilated = cv2.dilate(dist_transform, kernel_ridge)
+            # 判断河流主方向（水平 vs 垂直）
+            is_horizontal = w > h
             
-            # 局部最大值点就是中心线
-            ridge_mask = (dist_transform == dilated) & (dist_transform > 0)
+            center_line = []
             
-            # 提取中心线点
-            center_points_yx = np.column_stack(np.where(ridge_mask))
+            if is_horizontal:
+                # 水平河流：逐列采样中心点
+                sample_step = max(1, w // 100)  # 最多100个采样点
+                for col in range(x, x + w, sample_step):
+                    # 提取当前列的黑色像素
+                    column_mask = black_mask[:, col]
+                    black_pixels = np.where(column_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 中心点 = 上下边界的中点
+                        center_y = (black_pixels[0] + black_pixels[-1]) // 2
+                        center_line.append([col, center_y])
+            else:
+                # 垂直河流：逐行采样中心点
+                sample_step = max(1, h // 100)  # 最多100个采样点
+                for row in range(y, y + h, sample_step):
+                    # 提取当前行的黑色像素
+                    row_mask = black_mask[row, :]
+                    black_pixels = np.where(row_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 中心点 = 左右边界的中点
+                        center_x = (black_pixels[0] + black_pixels[-1]) // 2
+                        center_line.append([center_x, row])
             
-            if len(center_points_yx) == 0:
+            if len(center_line) == 0:
                 # 中心线提取失败，使用质心
                 M = cv2.moments(black_mask)
                 if M["m00"] != 0:
@@ -104,46 +124,42 @@ class PictureProcessor:
                 else:
                     return None, None, None
             else:
-                # 转换为(x, y)格式
-                center_points = np.column_stack([center_points_yx[:, 1], center_points_yx[:, 0]])
-                
-                # 降采样中心线（每隔N个点取一个）
-                if len(center_points) > 100:
-                    step = len(center_points) // 100
-                    center_points = center_points[::step]
-                
-                # 快速排序（使用贪心最近邻，限制搜索次数）
-                center_line = self._fast_sort_points(center_points)
+                center_line = np.array(center_line, dtype=np.int32)
             
             # ============================================================
-            # 步骤4: 向量化分离轮廓边界（高效版本）
+            # 步骤4: 直接采样边界（确保连续性）
             # ============================================================
-            # 预计算中心线切线和法线
-            tangents = self._compute_tangents(center_line)
-            normals = np.column_stack([-tangents[:, 1], tangents[:, 0]])
+            upper_boundary = []
+            lower_boundary = []
             
-            # 向量化计算：每个轮廓点到中心线的最近点
-            side1_boundary = []
-            side2_boundary = []
-            
-            # 批量处理（减少循环次数）
-            for contour_point in contour_points:
-                # 找最近中心点（向量化）
-                distances = np.sum((center_line - contour_point) ** 2, axis=1)
-                nearest_idx = np.argmin(distances)
-                
-                # 计算侧面
-                vec = contour_point - center_line[nearest_idx]
-                side = np.dot(vec, normals[nearest_idx])
-                
-                if side >= 0:
-                    side1_boundary.append(contour_point)
-                else:
-                    side2_boundary.append(contour_point)
+            if is_horizontal:
+                # 水平河流：逐列采样上下边界
+                sample_step = max(1, w // 100)  # 与中心线采样一致
+                for col in range(x, x + w, sample_step):
+                    column_mask = black_mask[:, col]
+                    black_pixels = np.where(column_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 上边界 = 最小y
+                        upper_boundary.append([col, black_pixels[0]])
+                        # 下边界 = 最大y
+                        lower_boundary.append([col, black_pixels[-1]])
+            else:
+                # 垂直河流：逐行采样左右边界
+                sample_step = max(1, h // 100)
+                for row in range(y, y + h, sample_step):
+                    row_mask = black_mask[row, :]
+                    black_pixels = np.where(row_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 上边界（左侧） = 最小x
+                        upper_boundary.append([black_pixels[0], row])
+                        # 下边界（右侧） = 最大x
+                        lower_boundary.append([black_pixels[-1], row])
             
             # 转换为numpy数组
-            upper_boundary = np.array(side1_boundary, dtype=np.int32) if len(side1_boundary) > 0 else None
-            lower_boundary = np.array(side2_boundary, dtype=np.int32) if len(side2_boundary) > 0 else None
+            upper_boundary = np.array(upper_boundary, dtype=np.int32) if len(upper_boundary) > 0 else None
+            lower_boundary = np.array(lower_boundary, dtype=np.int32) if len(lower_boundary) > 0 else None
             
             return upper_boundary, center_line, lower_boundary
             
@@ -231,6 +247,267 @@ class PictureProcessor:
         tangents = tangents / lengths
         
         return tangents
+    
+    def smooth_centerline_bezier(self, center_line, bezier_degree=3, num_points=100):
+        """
+        使用贝塞尔曲线平滑中心线
+        ==========================
+        通过贝塞尔曲线拟合中心线，生成平滑的曲线。
+        
+        Args:
+            center_line: 输入中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            bezier_degree (int): 贝塞尔曲线次数，默认3（三次贝塞尔）
+                - 1: 线性（无平滑）
+                - 2: 二次贝塞尔（轻度平滑）
+                - 3: 三次贝塞尔（中度平滑，推荐）
+                - 4-6: 高次贝塞尔（强烈平滑）
+                - 值越大，曲线越平滑，但可能偏离原始路径
+            num_points (int): 输出曲线的采样点数，默认100
+                - 值越大，曲线越精细
+        
+        Returns:
+            np.ndarray: 平滑后的中心线点数组，shape=(num_points, 2)
+        """
+        if center_line is None or len(center_line) < 2:
+            return center_line
+        
+        try:
+            # 如果点数太少，直接返回
+            if len(center_line) < bezier_degree + 1:
+                bezier_degree = len(center_line) - 1
+            
+            # 选择控制点（均匀采样）
+            n = len(center_line)
+            num_control_points = bezier_degree + 1
+            
+            if n <= num_control_points:
+                control_indices = np.arange(n)
+            else:
+                control_indices = np.linspace(0, n - 1, num_control_points, dtype=int)
+            
+            control_points = center_line[control_indices]
+            
+            # 计算贝塞尔曲线
+            t_values = np.linspace(0, 1, num_points)
+            smoothed_line = []
+            
+            for t in t_values:
+                # 使用德卡斯特里奥算法计算贝塞尔曲线上的点
+                temp_points = control_points.copy().astype(np.float64)
+                
+                for r in range(1, bezier_degree + 1):
+                    for i in range(bezier_degree + 1 - r):
+                        temp_points[i] = (1 - t) * temp_points[i] + t * temp_points[i + 1]
+                
+                smoothed_line.append(temp_points[0])
+            
+            return np.array(smoothed_line, dtype=np.int32)
+            
+        except Exception as e:
+            print(f"贝塞尔曲线平滑失败: {str(e)}")
+            return center_line
+    
+    def smooth_centerline_cubic_spline(self, center_line, smoothing_factor=0, num_points=100):
+        """
+        使用三次样条插值平滑中心线
+        ============================
+        通过三次样条插值生成平滑曲线，保证曲线通过所有原始点。
+        
+        Args:
+            center_line: 输入中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            smoothing_factor (float): 平滑因子，默认0
+                - 0: 曲线精确通过所有点（插值）
+                - > 0: 允许曲线偏离点，值越大越平滑（拟合）
+                - 建议范围：0-100
+            num_points (int): 输出曲线的采样点数，默认100
+        
+        Returns:
+            np.ndarray: 平滑后的中心线点数组，shape=(num_points, 2)
+        """
+        if center_line is None or len(center_line) < 2:
+            return center_line
+        
+        try:
+            from scipy.interpolate import UnivariateSpline
+            
+            n = len(center_line)
+            
+            # 如果点数太少，直接返回
+            if n < 4:
+                return center_line
+            
+            # 创建参数化变量（累积弧长）
+            distances = np.sqrt(np.sum(np.diff(center_line, axis=0) ** 2, axis=1))
+            t = np.zeros(n)
+            t[1:] = np.cumsum(distances)
+            
+            # 归一化到 [0, 1]
+            if t[-1] > 0:
+                t = t / t[-1]
+            
+            # 对x和y分别进行三次样条插值
+            spline_x = UnivariateSpline(t, center_line[:, 0], s=smoothing_factor, k=3)
+            spline_y = UnivariateSpline(t, center_line[:, 1], s=smoothing_factor, k=3)
+            
+            # 生成新的采样点
+            t_new = np.linspace(0, 1, num_points)
+            x_new = spline_x(t_new)
+            y_new = spline_y(t_new)
+            
+            smoothed_line = np.column_stack([x_new, y_new])
+            
+            return smoothed_line.astype(np.int32)
+            
+        except ImportError:
+            print("警告：未安装scipy，使用线性插值代替三次样条")
+            # 降级到线性插值
+            return self._linear_interpolate(center_line, num_points)
+        except Exception as e:
+            print(f"三次样条平滑失败: {str(e)}")
+            return center_line
+    
+    def smooth_centerline_moving_average(self, center_line, window_size=5):
+        """
+        使用移动平均平滑中心线
+        ======================
+        通过滑动窗口的平均值平滑曲线，简单高效。
+        
+        Args:
+            center_line: 输入中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            window_size (int): 滑动窗口大小，默认5
+                - 必须是奇数，如果是偶数会自动+1
+                - 值越大，平滑效果越强
+                - 建议范围：3-15
+                - 3: 轻度平滑
+                - 5-7: 中度平滑（推荐）
+                - 9-15: 强烈平滑
+        
+        Returns:
+            np.ndarray: 平滑后的中心线点数组，shape与输入相同
+        """
+        if center_line is None or len(center_line) < 3:
+            return center_line
+        
+        try:
+            # 确保window_size是奇数
+            if window_size % 2 == 0:
+                window_size += 1
+            
+            # 如果窗口大于点数，调整窗口大小
+            if window_size > len(center_line):
+                window_size = len(center_line) if len(center_line) % 2 == 1 else len(center_line) - 1
+            
+            half_window = window_size // 2
+            n = len(center_line)
+            smoothed_line = np.zeros_like(center_line, dtype=np.float64)
+            
+            for i in range(n):
+                # 确定窗口范围
+                start = max(0, i - half_window)
+                end = min(n, i + half_window + 1)
+                
+                # 计算窗口内的平均值
+                smoothed_line[i] = np.mean(center_line[start:end], axis=0)
+            
+            return smoothed_line.astype(np.int32)
+            
+        except Exception as e:
+            print(f"移动平均平滑失败: {str(e)}")
+            return center_line
+    
+    def smooth_centerline_gaussian(self, center_line, sigma=2.0):
+        """
+        使用高斯滤波平滑中心线
+        ======================
+        通过高斯核加权平均平滑曲线，边缘保持较好。
+        
+        Args:
+            center_line: 输入中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            sigma (float): 高斯核标准差，默认2.0
+                - 值越大，平滑效果越强
+                - 建议范围：0.5-5.0
+                - 0.5-1.0: 轻度平滑
+                - 1.5-2.5: 中度平滑（推荐）
+                - 3.0-5.0: 强烈平滑
+        
+        Returns:
+            np.ndarray: 平滑后的中心线点数组，shape与输入相同
+        """
+        if center_line is None or len(center_line) < 3:
+            return center_line
+        
+        try:
+            # 计算高斯核大小（通常取6*sigma）
+            kernel_size = int(6 * sigma)
+            if kernel_size % 2 == 0:
+                kernel_size += 1
+            
+            # 如果核大于点数，调整核大小
+            if kernel_size > len(center_line):
+                kernel_size = len(center_line) if len(center_line) % 2 == 1 else len(center_line) - 1
+                sigma = kernel_size / 6.0
+            
+            half_kernel = kernel_size // 2
+            n = len(center_line)
+            
+            # 生成高斯核
+            x = np.arange(-half_kernel, half_kernel + 1)
+            gaussian_kernel = np.exp(-x ** 2 / (2 * sigma ** 2))
+            gaussian_kernel = gaussian_kernel / np.sum(gaussian_kernel)  # 归一化
+            
+            smoothed_line = np.zeros_like(center_line, dtype=np.float64)
+            
+            for i in range(n):
+                # 确定窗口范围
+                start = max(0, i - half_kernel)
+                end = min(n, i + half_kernel + 1)
+                
+                # 计算对应的核范围
+                kernel_start = half_kernel - (i - start)
+                kernel_end = half_kernel + (end - i)
+                
+                # 提取窗口内的点和对应的核权重
+                window_points = center_line[start:end]
+                window_kernel = gaussian_kernel[kernel_start:kernel_end]
+                
+                # 归一化权重（处理边界情况）
+                window_kernel = window_kernel / np.sum(window_kernel)
+                
+                # 加权平均
+                smoothed_line[i] = np.sum(window_points * window_kernel[:, np.newaxis], axis=0)
+            
+            return smoothed_line.astype(np.int32)
+            
+        except Exception as e:
+            print(f"高斯滤波平滑失败: {str(e)}")
+            return center_line
+    
+    def _linear_interpolate(self, points, num_points):
+        """
+        线性插值辅助函数
+        ================
+        当scipy不可用时的降级方案。
+        
+        Args:
+            points: 输入点数组
+            num_points: 输出点数
+        
+        Returns:
+            np.ndarray: 插值后的点数组
+        """
+        n = len(points)
+        distances = np.sqrt(np.sum(np.diff(points, axis=0) ** 2, axis=1))
+        t = np.zeros(n)
+        t[1:] = np.cumsum(distances)
+        
+        if t[-1] > 0:
+            t = t / t[-1]
+        
+        t_new = np.linspace(0, 1, num_points)
+        x_new = np.interp(t_new, t, points[:, 0])
+        y_new = np.interp(t_new, t, points[:, 1])
+        
+        return np.column_stack([x_new, y_new]).astype(np.int32)
     
     def perturb_centerline_with_normal(self, 
                                        center_line,              # 输入的中心线点数组
