@@ -6,6 +6,7 @@
 import cv2
 import numpy as np
 from tkinter import messagebox
+import random
 
 
 class PictureProcessor:
@@ -22,128 +23,950 @@ class PictureProcessor:
         self.black_threshold = 50  # 黑色阈值
         self.min_area = 100  # 最小面积阈值
     
-    def extract_black_boundaries_with_naturalization(self, image, naturalize_enabled=True, method='mixed'):
+    def extract_river_boundaries(self, drawing_image):
         """
-        提取黑色区域边界并可选地进行河岸自然化
+        从finish_drawing_mode获取的图像中提取黑色河流区域的边界
         
         Args:
-            image: 输入图片（OpenCV格式）
-            naturalize_enabled: 是否启用河岸自然化
-            method: 河岸处理方法
+            drawing_image: finish_drawing_mode函数返回的图像（OpenCV格式，BGR）
             
         Returns:
-            处理后的图片
+            tuple: (upper_boundary, center_line, lower_boundary)
+                - upper_boundary: 上边界点数组 [(x1, y1), (x2, y2), ...]
+                - center_line: 中心线点数组 [(x1, y1), (x2, y2), ...]
+                - lower_boundary: 下边界点数组 [(x1, y1), (x2, y2), ...]
+            如果提取失败，返回 (None, None, None)
         """
-        # 转换为灰度图像
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        if drawing_image is None:
+            return None, None, None
         
-        # 定义黑色阈值（纯黑色或接近黑色）
-        _, black_mask = cv2.threshold(gray, self.black_threshold, 255, cv2.THRESH_BINARY_INV)
-        
-        # 形态学操作，去除噪声
-        kernel = np.ones((5,5), np.uint8)
-        black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
-        black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
-        
-        # 查找轮廓
-        contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        # 创建输出图像（黑色背景）
-        output_image = np.zeros_like(image)
-        
-        # 为每个黑色区域绘制边界
-        for contour in contours:
-            # 计算轮廓面积
-            area = cv2.contourArea(contour)
-            if area < self.min_area:
-                continue
-                
-            # 简化轮廓
-            epsilon = 0.02 * cv2.arcLength(contour, True)
-            approx = cv2.approxPolyDP(contour, epsilon, True)
+        try:
+            # 1. 转换为灰度图像
+            gray = cv2.cvtColor(drawing_image, cv2.COLOR_BGR2GRAY)
             
-            # 绘制轮廓
-            cv2.drawContours(output_image, [approx], -1, (0, 255, 0), 2)
+            # 2. 二值化：提取黑色区域
+            _, black_mask = cv2.threshold(gray, self.black_threshold, 255, cv2.THRESH_BINARY_INV)
             
-            # 提取上下两条边界线
-            if len(approx) >= 4:
-                # 按y坐标排序轮廓点
-                sorted_points = sorted(approx.reshape(-1, 2), key=lambda x: x[1])
+            # 3. 形态学操作，去除噪声
+            kernel = np.ones((5, 5), np.uint8)
+            black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
+            black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
+            
+            # 4. 查找轮廓
+            contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            
+            if len(contours) == 0:
+                return None, None, None
+            
+            # 5. 找到最大的黑色区域（假设是河流）
+            largest_contour = max(contours, key=cv2.contourArea)
+            
+            # 检查面积是否足够大
+            if cv2.contourArea(largest_contour) < self.min_area:
+                return None, None, None
+            
+            # 6. 获取黑色区域的边界框
+            x, y, w, h = cv2.boundingRect(largest_contour)
+            
+            # 7. 逐列扫描，提取上下边界
+            upper_boundary = []
+            lower_boundary = []
+            
+            for col in range(x, x + w):
+                # 提取当前列的黑色像素
+                column_mask = black_mask[:, col]
+                black_pixels = np.where(column_mask > 0)[0]
                 
-                # 提取上半部分和下半部分的点
-                mid_y = (sorted_points[0][1] + sorted_points[-1][1]) // 2
-                
-                upper_points = [p for p in sorted_points if p[1] <= mid_y]
-                lower_points = [p for p in sorted_points if p[1] > mid_y]
-                
-                # 处理河岸自然化
-                if naturalize_enabled and len(upper_points) >= 2 and len(lower_points) >= 2:
-                    # 使用河岸处理器进行自然化
-                    upper_points, lower_points = self.bank_processor.process_river_banks(
-                        np.array(upper_points), np.array(lower_points), method
-                    )
-                
-                # 绘制上边界线
-                if len(upper_points) >= 2:
-                    upper_points = np.array(upper_points)
-                    upper_points = upper_points[upper_points[:, 0].argsort()]
-                    for i in range(len(upper_points) - 1):
-                        pt1 = (int(upper_points[i][0]), int(upper_points[i][1]))
-                        pt2 = (int(upper_points[i+1][0]), int(upper_points[i+1][1]))
-                        cv2.line(output_image, pt1, pt2, (255, 0, 0), 3)
-                
-                # 绘制下边界线
-                if len(lower_points) >= 2:
-                    lower_points = np.array(lower_points)
-                    lower_points = lower_points[lower_points[:, 0].argsort()]
-                    for i in range(len(lower_points) - 1):
-                        pt1 = (int(lower_points[i][0]), int(lower_points[i][1]))
-                        pt2 = (int(lower_points[i+1][0]), int(lower_points[i+1][1]))
-                        cv2.line(output_image, pt1, pt2, (0, 0, 255), 3)
-        
-        return output_image
+                if len(black_pixels) > 0:
+                    # 上边界：最小的y坐标
+                    upper_y = black_pixels[0]
+                    upper_boundary.append([col, upper_y])
+                    
+                    # 下边界：最大的y坐标
+                    lower_y = black_pixels[-1]
+                    lower_boundary.append([col, lower_y])
+            
+            # 8. 转换为numpy数组
+            upper_boundary = np.array(upper_boundary) if len(upper_boundary) > 0 else None
+            lower_boundary = np.array(lower_boundary) if len(lower_boundary) > 0 else None
+            
+            # 9. 计算中心线（上下边界的中点）
+            center_line = None
+            if upper_boundary is not None and lower_boundary is not None:
+                if len(upper_boundary) == len(lower_boundary):
+                    center_line = (upper_boundary + lower_boundary) / 2.0
+                    center_line = center_line.astype(np.int32)
+            
+            return upper_boundary, center_line, lower_boundary
+            
+        except Exception as e:
+            print(f"提取河流边界时出错: {str(e)}")
+            return None, None, None
     
-    def process_image(self, original_image, result_canvas, method_var, is_drawing_mode, finish_drawing_mode_func, display_func):
+    def perturb_centerline_with_normal(self, 
+                                       center_line,              # 输入的中心线点数组
+                                       num_mid_points=3,         # 内部控制点数量
+                                       min_segment_length=50,    # 最小线段长度
+                                       max_segment_length=200,   # 最大线段长度
+                                       segment_uniformity=0.5,   # 线段均匀度[0,1]
+                                       offset_min=-30,           # 法线偏移最小值
+                                       offset_max=30):           # 法线偏移最大值
         """
-        处理图片的主函数
+        对中心线进行扰动处理（重构版）
+        ================================
+        从中心线中选择N个内部点+两个端点，将内部点沿法线方向随机移动，
+        然后通过插值连接这些点返回新的中心线。
         
         Args:
-            original_image: 原始图片
-            result_canvas: 结果画布
-            method_var: 处理方法变量
-            is_drawing_mode: 是否正在绘制
-            finish_drawing_mode_func: 完成绘制模式的函数，返回生成的图像
-            display_func: 显示函数
+            center_line: 中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
             
-        Returns:
-            处理后的图片，如果失败则返回None
-        """
-        # 如果正在绘制模式，自动结束绘制并获取生成的图像
-        if is_drawing_mode:
-            generated_image = finish_drawing_mode_func()
-            # 如果成功生成图像，使用生成的图像
-            if generated_image is not None:
-                original_image = generated_image
+            # 接口1：选取的内部点数量
+            num_mid_points (int): 中部选取的点数量，默认3
+                - 建议范围：1-10
+                - 值越大，曲线越复杂
+            
+            # 接口2&3：线段长度控制
+            min_segment_length (int): 最小线段长度（像素），默认50
+            max_segment_length (int): 最大线段长度（像素），默认200
+                - 差值 = max - min，控制线段长度变化范围
+                - 值越大，河流越不均匀
+            
+            segment_uniformity (float): 线段长度均匀度，范围[0, 1]，默认0.5
+                - 0: 完全随机分布（变化大）
+                - 1: 均匀分布（接近等距）
+                - 中间值: 部分随机 + 部分均匀
+            
+            # 接口4：法线偏移范围
+            offset_min (float): 沿法线方向的最小偏移（像素），默认-30
+            offset_max (float): 沿法线方向的最大偏移（像素），默认30
+                - 负值向一侧，正值向另一侧
+                - 范围越大，曲线越弯曲
         
-        if original_image is None:
-            messagebox.showwarning("警告", "请先选择一张图片或绘制河流")
+        Returns:
+            np.ndarray: 扰动后的中心线点数组，如果失败返回原中心线
+            )
+        """
+        # ============================================================
+        # 参数验证和边界检查
+        # ============================================================
+        if center_line is None or len(center_line) < 2:
+            return center_line  # 中心线为空或点数不足，直接返回
+        
+        num_mid_points = max(0, int(num_mid_points))  # 确保内部点数量为非负整数
+        
+        # 如果不需要内部点，直接返回端点连线
+        if num_mid_points == 0:
+            return np.array([center_line[0], center_line[-1]])
+        
+        # 检查中心线是否足够长以容纳指定数量的内部点
+        if len(center_line) < num_mid_points + 2:
+            return center_line  # 点数不足，返回原中心线
+        
+        try:
+            # ============================================================
+            # 步骤1: 获取中心线的端点（固定不变）
+            # ============================================================
+            start_point = center_line[0].astype(np.float32)   # 起点
+            end_point = center_line[-1].astype(np.float32)    # 终点
+            
+            # ============================================================
+            # 步骤2: 确定内部点的选择范围
+            # ============================================================
+            n_points = len(center_line)                       # 中心线总点数
+            mid_start = int(n_points * 0.05)                  # 排除首尾5%的点
+            mid_end = int(n_points * 0.95)                    # 避免选到过于靠近端点的位置
+            
+            # 如果中部区域点数不足，扩大选择范围
+            if mid_end - mid_start < num_mid_points:
+                mid_start = 1                                  # 至少从第2个点开始
+                mid_end = n_points - 1                         # 至少到倒数第2个点结束
+            
+            # 再次检查：如果仍然不足，返回原中心线
+            if mid_end - mid_start < num_mid_points:
+                return center_line
+            
+            # ============================================================
+            # 步骤3: 根据segment_uniformity参数选择内部点的位置
+            # ============================================================
+            # 三种策略：均匀分布、随机分布、混合分布
+            
+            if segment_uniformity >= 0.9:
+                # -------------------- 策略1: 高均匀度 --------------------
+                # 等距选择点，确保内部点均匀分布
+                step = (mid_end - mid_start) / (num_mid_points + 1)
+                mid_indices = [int(mid_start + step * (i + 1)) for i in range(num_mid_points)]
+                
+            elif segment_uniformity <= 0.1:
+                # -------------------- 策略2: 低均匀度 --------------------
+                # 完全随机选择，点的位置不可预测
+                mid_indices = sorted(random.sample(range(mid_start, mid_end), num_mid_points))
+                
+            else:
+                # -------------------- 策略3: 混合策略 --------------------
+                # 在等距基础上添加随机扰动，平衡均匀性和随机性
+                
+                # 3.1 先计算等距的基准点位置
+                step = (mid_end - mid_start) / (num_mid_points + 1)
+                base_indices = [mid_start + step * (i + 1) for i in range(num_mid_points)]
+                
+                # 3.2 计算随机扰动范围（uniformity越小，扰动越大）
+                random_range = int(step * (1 - segment_uniformity))
+                
+                # 3.3 对每个基准点添加随机偏移
+                mid_indices = []
+                for base_idx in base_indices:
+                    offset = random.randint(-random_range, random_range)
+                    perturbed_idx = int(base_idx + offset)
+                    # 确保索引在有效范围内
+                    perturbed_idx = max(mid_start, min(mid_end - 1, perturbed_idx))
+                    mid_indices.append(perturbed_idx)
+                
+                # 3.4 去重并排序（可能有重复的索引）
+                mid_indices = sorted(list(set(mid_indices)))
+                
+                # 3.5 如果去重后点数不足，补充随机点
+                while len(mid_indices) < num_mid_points:
+                    new_idx = random.randint(mid_start, mid_end - 1)
+                    if new_idx not in mid_indices:
+                        mid_indices.append(new_idx)
+                        mid_indices = sorted(mid_indices)
+            
+            # ============================================================
+            # 步骤4: 计算每个内部点的法线方向，并沿法线移动
+            # ============================================================
+            perturbed_mid_points = []  # 存储扰动后的内部点
+            
+            for idx in mid_indices:
+                # 4.1 获取当前点的坐标
+                point = center_line[idx].astype(np.float32)
+                
+                # 4.2 计算该点处的切线方向（使用前后点的差分）
+                if idx > 0 and idx < n_points - 1:
+                    # 常规情况：使用前后点计算切线
+                    tangent = center_line[idx + 1].astype(np.float32) - center_line[idx - 1].astype(np.float32)
+                elif idx == 0:
+                    # 边界情况：第一个点，只能用后一个点
+                    tangent = center_line[idx + 1].astype(np.float32) - center_line[idx].astype(np.float32)
+                else:
+                    # 边界情况：最后一个点，只能用前一个点
+                    tangent = center_line[idx].astype(np.float32) - center_line[idx - 1].astype(np.float32)
+                
+                # 4.3 归一化切线向量（单位向量）
+                tangent_length = np.linalg.norm(tangent)
+                if tangent_length > 0:
+                    tangent = tangent / tangent_length  # 单位化
+                else:
+                    # 退化情况：切线长度为0，使用默认水平方向
+                    tangent = np.array([1.0, 0.0], dtype=np.float32)
+                
+                # 4.4 计算法线方向（切线逆时针旋转90度）
+                # 法线 = [-tangent_y, tangent_x]
+                normal = np.array([-tangent[1], tangent[0]], dtype=np.float32)
+                
+                # 4.5 随机生成偏移距离（在用户指定的范围内）
+                offset_distance = random.uniform(offset_min, offset_max)
+                
+                # 4.6 沿法线方向移动点
+                # 新位置 = 原位置 + 法线方向 × 偏移距离
+                perturbed_point = point + normal * offset_distance
+                perturbed_mid_points.append(perturbed_point)
+            
+            # ============================================================
+            # 步骤5: 收集所有关键点并按x坐标排序
+            # ============================================================
+            # 5.1 合并端点和扰动后的内部点
+            key_points = [start_point] + perturbed_mid_points + [end_point]
+            key_points = np.array(key_points, dtype=np.float32)
+            
+            # 5.2 按x坐标排序（确保从左到右连接）
+            sorted_indices = np.argsort(key_points[:, 0])
+            key_points = key_points[sorted_indices]
+            
+            # ============================================================
+            # 步骤6: 在关键点之间进行插值，生成完整的新中心线
+            # ============================================================
+            new_center_line = []  # 存储插值后的所有点
+            
+            # 6.1 遍历每对相邻的关键点
+            for i in range(len(key_points) - 1):
+                p1 = key_points[i]      # 当前点
+                p2 = key_points[i + 1]  # 下一个点
+                
+                # 6.2 计算两点之间的欧氏距离
+                distance = np.linalg.norm(p2 - p1)
+                
+                # 6.3 根据min/max_segment_length和uniformity决定插值点数
+                # 三种策略对应不同的均匀度
+                
+                if segment_uniformity >= 0.9:
+                    # -------- 策略1: 高均匀度 --------
+                    # 使用平均线段长度，所有线段接近相同长度
+                    avg_segment_length = (min_segment_length + max_segment_length) / 2
+                    num_points = max(2, int(distance / avg_segment_length))
+                    
+                elif segment_uniformity <= 0.1:
+                    # -------- 策略2: 低均匀度 --------
+                    # 每段使用完全随机的线段长度
+                    random_segment_length = random.uniform(min_segment_length, max_segment_length)
+                    num_points = max(2, int(distance / random_segment_length))
+                    
+                else:
+                    # -------- 策略3: 混合策略 --------
+                    # 在平均值附近添加随机波动
+                    avg_segment_length = (min_segment_length + max_segment_length) / 2
+                    # 波动范围随uniformity减小而增大
+                    random_range = (max_segment_length - min_segment_length) * (1 - segment_uniformity)
+                    segment_length = avg_segment_length + random.uniform(-random_range/2, random_range/2)
+                    num_points = max(2, int(distance / segment_length))
+                
+                # 6.4 在两点之间进行线性插值
+                for t in np.linspace(0, 1, num_points, endpoint=False):
+                    # 线性插值公式: P = P1*(1-t) + P2*t
+                    interpolated_point = p1 * (1 - t) + p2 * t
+                    new_center_line.append(interpolated_point)
+            
+            # 6.5 添加最后一个关键点
+            new_center_line.append(key_points[-1])
+            
+            # 6.6 转换为整数数组（像素坐标必须是整数）
+            new_center_line = np.array(new_center_line, dtype=np.int32)
+            
+            return new_center_line
+            
+        except Exception as e:
+            # ============================================================
+            # 异常处理：如果处理过程中出现任何错误，返回原中心线
+            # ============================================================
+            print(f"扰动中心线时出错: {str(e)}")
+            return center_line  # 确保函数总能返回有效结果
+    
+    def draw_river_boundaries(self, image, upper_boundary, center_line, lower_boundary,
+                              upper_color=(255, 0, 0), 
+                              lower_color=(0, 0, 255), 
+                              center_color=(0, 255, 0),
+                              line_width=1):
+        """
+        在图像上绘制河流边界
+        ====================
+        在指定图像上绘制上边界、下边界和中心线。
+        
+        Args:
+            image: 输入图像（OpenCV格式，BGR），作为绘制的背景
+            upper_boundary: 上边界点数组 [(x1, y1), (x2, y2), ...]
+            center_line: 中心线点数组 [(x1, y1), (x2, y2), ...]
+            lower_boundary: 下边界点数组 [(x1, y1), (x2, y2), ...]
+            upper_color: 上边界颜色（BGR格式），默认蓝色(255, 0, 0)
+            lower_color: 下边界颜色（BGR格式），默认红色(0, 0, 255)
+            center_color: 中心线颜色（BGR格式），默认绿色(0, 255, 0)
+            line_width: 线条宽度，默认2像素
+        
+        Returns:
+            np.ndarray: 绘制了边界的图像（OpenCV格式，BGR）
+        
+        使用示例：
+            # 创建白色背景
+            output_image = np.ones_like(input_image) * 255
+            
+            # 绘制边界
+            result = picture_processor.draw_river_boundaries(
+                output_image, 
+                upper_boundary, 
+                center_line, 
+                lower_boundary
+            )
+        """
+        if image is None:
+            return None
+        
+        # 创建图像的副本，避免修改原图
+        output_image = image.copy()
+        
+        try:
+            # 绘制上边界
+            if upper_boundary is not None and len(upper_boundary) > 1:
+                for i in range(len(upper_boundary) - 1):
+                    pt1 = tuple(upper_boundary[i])
+                    pt2 = tuple(upper_boundary[i + 1])
+                    cv2.line(output_image, pt1, pt2, upper_color, line_width)
+            
+            # 绘制下边界
+            if lower_boundary is not None and len(lower_boundary) > 1:
+                for i in range(len(lower_boundary) - 1):
+                    pt1 = tuple(lower_boundary[i])
+                    pt2 = tuple(lower_boundary[i + 1])
+                    cv2.line(output_image, pt1, pt2, lower_color, line_width)
+            
+            # 绘制中心线
+            if center_line is not None and len(center_line) > 1:
+                for i in range(len(center_line) - 1):
+                    pt1 = tuple(center_line[i])
+                    pt2 = tuple(center_line[i + 1])
+                    cv2.line(output_image, pt1, pt2, center_color, line_width)
+            
+            return output_image
+            
+        except Exception as e:
+            print(f"绘制河流边界时出错: {str(e)}")
+            return image
+    
+    def regenerate_boundaries_from_perturbed_center(self, 
+                                                     upper_boundary, 
+                                                     center_line, 
+                                                     lower_boundary,
+                                                     perturbed_center_line,
+                                                     distance_weight=1.0):
+        """
+        根据扰动后的中心线重新生成上下边界
+        ====================================
+        根据原始边界与原始中心线的距离关系，以及扰动后的新中心线，
+        重新生成保持相对距离关系的新上下边界。
+        
+        Args:
+            upper_boundary: 原始上边界点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            center_line: 原始中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            lower_boundary: 原始下边界点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            perturbed_center_line: 扰动后的中心线点数组 [(x1, y1), (x2, y2), ...], shape=(M, 2)
+            distance_weight: 距离的加权系数，默认1.0
+                - 1.0: 保持原始距离
+                - >1.0: 增大河流宽度
+                - <1.0: 减小河流宽度
+                - 建议范围：0.5 - 2.0
+        
+        Returns:
+            tuple: (new_upper_boundary, new_lower_boundary)
+                - new_upper_boundary: 新的上边界点数组
+                - new_lower_boundary: 新的下边界点数组
+                如果处理失败，返回 (None, None)
+        
+        算法原理：
+            1. 计算原始边界与原始中心线的垂直距离
+            2. 对于扰动后中心线的每个点，计算其法线方向
+            3. 沿法线方向按加权距离生成新的边界点
+        
+        使用示例：
+            # 基本用法
+            new_upper, new_lower = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper, center, lower, perturbed_center
+            )
+            
+            # 增大河流宽度（1.5倍）
+            new_upper, new_lower = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper, center, lower, perturbed_center, distance_weight=1.5
+            )
+            
+            # 减小河流宽度（0.7倍）
+            new_upper, new_lower = picture_processor.regenerate_boundaries_from_perturbed_center(
+                upper, center, lower, perturbed_center, distance_weight=0.7
+            )
+        """
+        # ============================================================
+        # 参数验证
+        # ============================================================
+        if (upper_boundary is None or center_line is None or 
+            lower_boundary is None or perturbed_center_line is None):
+            return None, None
+        
+        if (len(upper_boundary) == 0 or len(center_line) == 0 or 
+            len(lower_boundary) == 0 or len(perturbed_center_line) == 0):
+            return None, None
+        
+        try:
+            # ============================================================
+            # 步骤1: 计算原始边界与原始中心线的距离
+            # ============================================================
+            # 确保所有数组长度一致（使用原始中心线长度作为基准）
+            n_points = len(center_line)
+            
+            # 如果长度不一致，进行插值或采样
+            if len(upper_boundary) != n_points:
+                # 简单采样：按比例选取点
+                indices = np.linspace(0, len(upper_boundary) - 1, n_points, dtype=int)
+                upper_boundary = upper_boundary[indices]
+            
+            if len(lower_boundary) != n_points:
+                indices = np.linspace(0, len(lower_boundary) - 1, n_points, dtype=int)
+                lower_boundary = lower_boundary[indices]
+            
+            # 计算上边界到中心线的垂直距离（带符号）
+            upper_distances = []
+            lower_distances = []
+            
+            for i in range(n_points):
+                # 计算该点处中心线的法线方向
+                if i > 0 and i < n_points - 1:
+                    # 使用前后点计算切线
+                    tangent = center_line[i + 1].astype(np.float32) - center_line[i - 1].astype(np.float32)
+                elif i == 0:
+                    tangent = center_line[i + 1].astype(np.float32) - center_line[i].astype(np.float32)
+                else:
+                    tangent = center_line[i].astype(np.float32) - center_line[i - 1].astype(np.float32)
+                
+                # 归一化切线
+                tangent_length = np.linalg.norm(tangent)
+                if tangent_length > 0:
+                    tangent = tangent / tangent_length
+                else:
+                    tangent = np.array([1.0, 0.0], dtype=np.float32)
+                
+                # 计算法线（垂直于切线）
+                normal = np.array([-tangent[1], tangent[0]], dtype=np.float32)
+                
+                # 计算上边界点到中心线点的向量
+                upper_vec = upper_boundary[i].astype(np.float32) - center_line[i].astype(np.float32)
+                # 计算在法线方向上的投影（带符号的距离）
+                upper_dist = np.dot(upper_vec, normal)
+                upper_distances.append(upper_dist)
+                
+                # 计算下边界点到中心线点的向量
+                lower_vec = lower_boundary[i].astype(np.float32) - center_line[i].astype(np.float32)
+                # 计算在法线方向上的投影
+                lower_dist = np.dot(lower_vec, normal)
+                lower_distances.append(lower_dist)
+            
+            # ============================================================
+            # 步骤2: 对距离进行插值，匹配扰动后中心线的点数
+            # ============================================================
+            m_points = len(perturbed_center_line)
+            
+            if m_points != n_points:
+                # 使用线性插值调整距离数组的长度
+                x_old = np.linspace(0, 1, n_points)
+                x_new = np.linspace(0, 1, m_points)
+                
+                upper_distances_interp = np.interp(x_new, x_old, upper_distances)
+                lower_distances_interp = np.interp(x_new, x_old, lower_distances)
+            else:
+                upper_distances_interp = np.array(upper_distances)
+                lower_distances_interp = np.array(lower_distances)
+            
+            # ============================================================
+            # 步骤3: 根据扰动后的中心线和距离生成新边界
+            # ============================================================
+            new_upper_boundary = []
+            new_lower_boundary = []
+            
+            for i in range(m_points):
+                # 计算扰动后中心线该点处的法线方向
+                if i > 0 and i < m_points - 1:
+                    tangent = perturbed_center_line[i + 1].astype(np.float32) - perturbed_center_line[i - 1].astype(np.float32)
+                elif i == 0:
+                    tangent = perturbed_center_line[i + 1].astype(np.float32) - perturbed_center_line[i].astype(np.float32)
+                else:
+                    tangent = perturbed_center_line[i].astype(np.float32) - perturbed_center_line[i - 1].astype(np.float32)
+                
+                # 归一化切线
+                tangent_length = np.linalg.norm(tangent)
+                if tangent_length > 0:
+                    tangent = tangent / tangent_length
+                else:
+                    tangent = np.array([1.0, 0.0], dtype=np.float32)
+                
+                # 计算法线
+                normal = np.array([-tangent[1], tangent[0]], dtype=np.float32)
+                
+                # 应用距离加权
+                weighted_upper_dist = upper_distances_interp[i] * distance_weight
+                weighted_lower_dist = lower_distances_interp[i] * distance_weight
+                
+                # 生成新的边界点
+                center_point = perturbed_center_line[i].astype(np.float32)
+                new_upper_point = center_point + normal * weighted_upper_dist
+                new_lower_point = center_point + normal * weighted_lower_dist
+                
+                new_upper_boundary.append(new_upper_point)
+                new_lower_boundary.append(new_lower_point)
+            
+            # ============================================================
+            # 步骤4: 转换为整数数组并返回
+            # ============================================================
+            new_upper_boundary = np.array(new_upper_boundary, dtype=np.int32)
+            new_lower_boundary = np.array(new_lower_boundary, dtype=np.int32)
+            
+            return new_upper_boundary, new_lower_boundary
+            
+        except Exception as e:
+            print(f"重新生成边界时出错: {str(e)}")
+            return None, None
+    
+    def generate_river_region_from_boundaries(self, 
+                                               upper_boundary, 
+                                               lower_boundary,
+                                               image_width=None,
+                                               image_height=None,
+                                               fill_color=(0, 0, 0)):
+        """
+        根据上下边界生成河流区域
+        ==========================
+        根据上下边界点数组，生成填充的河流区域图像。
+        
+        Args:
+            upper_boundary: 上边界点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
+            lower_boundary: 下边界点数组 [(x1, y1), (x2, y2), ...], shape=(M, 2)
+            image_width: 输出图像宽度（像素），如果为None则自动计算
+            image_height: 输出图像高度（像素），如果为None则自动计算
+            fill_color: 填充颜色（BGR格式），默认黑色(0, 0, 0)
+        
+        Returns:
+            np.ndarray: 包含河流区域的图像（OpenCV格式，BGR），如果失败返回None
+        
+        算法原理：
+            1. 确定图像尺寸（基于边界点的范围）
+            2. 创建白色背景图像
+            3. 构建河流多边形（上边界 + 反向的下边界）
+            4. 使用cv2.fillPoly填充多边形区域
+        
+        使用示例：
+            # 基本用法（自动计算图像尺寸）
+            river_image = picture_processor.generate_river_region_from_boundaries(
+                upper_boundary, 
+                lower_boundary
+            )
+            
+            # 指定图像尺寸
+            river_image = picture_processor.generate_river_region_from_boundaries(
+                upper_boundary, 
+                lower_boundary,
+                image_width=800,
+                image_height=600
+            )
+            
+            # 使用自定义颜色（深蓝色）
+            river_image = picture_processor.generate_river_region_from_boundaries(
+                upper_boundary, 
+                lower_boundary,
+                fill_color=(139, 69, 19)  # 深蓝色
+            )
+        """
+        # ============================================================
+        # 参数验证
+        # ============================================================
+        if upper_boundary is None or lower_boundary is None:
+            return None
+        
+        if len(upper_boundary) == 0 or len(lower_boundary) == 0:
             return None
         
         try:
-            # 获取参数
-            method = method_var.get()
+            # ============================================================
+            # 步骤1: 确定图像尺寸
+            # ============================================================
+            if image_width is None or image_height is None:
+                # 自动计算：找到所有点的边界框
+                all_points = np.vstack([upper_boundary, lower_boundary])
+                
+                min_x = int(np.min(all_points[:, 0]))
+                max_x = int(np.max(all_points[:, 0]))
+                min_y = int(np.min(all_points[:, 1]))
+                max_y = int(np.max(all_points[:, 1]))
+                
+                # 添加边距（10%）
+                margin_x = int((max_x - min_x) * 0.1)
+                margin_y = int((max_y - min_y) * 0.1)
+                
+                if image_width is None:
+                    image_width = max_x - min_x + 2 * margin_x
+                if image_height is None:
+                    image_height = max_y - min_y + 2 * margin_y
+                
+                # 调整点的坐标（平移到新坐标系）
+                offset_x = margin_x - min_x
+                offset_y = margin_y - min_y
+                
+                upper_boundary = upper_boundary + np.array([offset_x, offset_y])
+                lower_boundary = lower_boundary + np.array([offset_x, offset_y])
             
-            # 处理图片（使用默认参数，始终启用河岸自然化）
-            processed_image = self.extract_black_boundaries_with_naturalization(
-                original_image, True, method
-            )
+            # 确保尺寸有效
+            image_width = max(100, int(image_width))
+            image_height = max(100, int(image_height))
             
-            # 显示结果到画布
-            display_func(processed_image, result_canvas)
+            # ============================================================
+            # 步骤2: 创建白色背景图像
+            # ============================================================
+            output_image = np.ones((image_height, image_width, 3), dtype=np.uint8) * 255
             
-            return processed_image
+            # ============================================================
+            # 步骤3: 构建河流多边形
+            # ============================================================
+            # 确保上下边界按x坐标排序
+            upper_sorted_indices = np.argsort(upper_boundary[:, 0])
+            upper_sorted = upper_boundary[upper_sorted_indices]
+            
+            lower_sorted_indices = np.argsort(lower_boundary[:, 0])
+            lower_sorted = lower_boundary[lower_sorted_indices]
+            
+            # 构建多边形：上边界（从左到右）+ 下边界（从右到左）
+            # 这样形成一个闭合的多边形
+            polygon_points = np.vstack([
+                upper_sorted,           # 上边界：从左到右
+                lower_sorted[::-1]      # 下边界：从右到左（反向）
+            ])
+            
+            # 转换为int32类型（cv2.fillPoly要求）
+            polygon_points = polygon_points.astype(np.int32)
+            
+            # ============================================================
+            # 步骤4: 填充多边形区域
+            # ============================================================
+            cv2.fillPoly(output_image, [polygon_points], fill_color)
+            
+            return output_image
             
         except Exception as e:
-            messagebox.showerror("错误", f"处理图片时出错: {str(e)}")
+            print(f"生成河流区域时出错: {str(e)}")
             return None
+    
+    def create_grid_on_image(self, image, grid_width):
+        """
+        在图像上创建正方形网格
+        ========================
+        根据图像大小和网格宽度，将图像均匀地用正方形网格等分。
+        
+        Args:
+            image: 输入图像（OpenCV格式，BGR）
+            grid_width: 网格的宽度（像素），每个网格为正方形
+        
+        Returns:
+            tuple: (grid_image, grid_info)
+                - grid_image: 绘制了网格线的图像
+                - grid_info: 网格信息字典
+                    {
+                        'rows': 行数,
+                        'cols': 列数,
+                        'grid_width': 网格宽度,
+                        'cells': [((x1, y1), (x2, y2)), ...] 每个网格的坐标
+                    }
+                如果失败，返回 (None, None)
+        
+        使用示例：
+            # 创建50像素的网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                image, 
+                grid_width=50
+            )
+            
+            print(f"网格行数: {grid_info['rows']}")
+            print(f"网格列数: {grid_info['cols']}")
+            print(f"总网格数: {len(grid_info['cells'])}")
+        """
+        # ============================================================
+        # 参数验证
+        # ============================================================
+        if image is None:
+            return None, None
+        
+        if grid_width <= 0:
+            print("网格宽度必须大于0")
+            return None, None
+        
+        try:
+            # ============================================================
+            # 步骤1: 获取图像尺寸
+            # ============================================================
+            image_height, image_width = image.shape[:2]
+            
+            # ============================================================
+            # 步骤2: 计算网格的行列数
+            # ============================================================
+            # 向上取整，确保覆盖整个图像
+            cols = int(np.ceil(image_width / grid_width))
+            rows = int(np.ceil(image_height / grid_width))
+            
+            # ============================================================
+            # 步骤3: 创建网格信息
+            # ============================================================
+            cells = []  # 存储每个网格的坐标
+            
+            for row in range(rows):
+                for col in range(cols):
+                    # 计算网格的左上角和右下角坐标
+                    x1 = col * grid_width
+                    y1 = row * grid_width
+                    x2 = min(x1 + grid_width, image_width)   # 不超过图像宽度
+                    y2 = min(y1 + grid_width, image_height)  # 不超过图像高度
+                    
+                    cells.append(((x1, y1), (x2, y2)))
+            
+            # 组织网格信息
+            grid_info = {
+                'rows': rows,
+                'cols': cols,
+                'grid_width': grid_width,
+                'cells': cells,
+                'image_width': image_width,
+                'image_height': image_height
+            }
+            
+            # ============================================================
+            # 步骤4: 在图像上绘制网格线
+            # ============================================================
+            grid_image = image.copy()
+            
+            # 绘制垂直线
+            for col in range(cols + 1):
+                x = col * grid_width
+                if x <= image_width:
+                    cv2.line(grid_image, (x, 0), (x, image_height), (200, 200, 200), 1)
+            
+            # 绘制水平线
+            for row in range(rows + 1):
+                y = row * grid_width
+                if y <= image_height:
+                    cv2.line(grid_image, (0, y), (image_width, y), (200, 200, 200), 1)
+            
+            return grid_image, grid_info
+            
+        except Exception as e:
+            print(f"创建网格时出错: {str(e)}")
+            return None, None
+    
+    def find_intersecting_grids_and_create_region(self, black_region_image, grid_info):
+        """
+        找到与黑色区域相交的网格并生成新的黑色区域
+        ================================================
+        判断哪些网格与黑色区域有交集，将这些网格记录下来，
+        并将有交集的网格变成新的黑色区域，返回新图像和整体轮廓。
+        
+        Args:
+            black_region_image: 包含黑色区域的图像（OpenCV格式，BGR）
+            grid_info: 网格信息字典（由create_grid_on_image生成）
+        
+        Returns:
+            tuple: (result_image, contour, intersecting_cells)
+                - result_image: 新的黑色区域图像（有交集的网格被填充为黑色）
+                - contour: 整体轮廓（外轮廓点数组）
+                - intersecting_cells: 有交集的网格列表 [cell_index1, cell_index2, ...]
+                如果失败，返回 (None, None, None)
+        
+        算法原理：
+            1. 将图像转换为灰度图并二值化
+            2. 遍历每个网格，检查网格内是否有黑色像素
+            3. 如果有黑色像素，将整个网格填充为黑色
+            4. 提取整体轮廓
+        
+        使用示例：
+            # 1. 创建网格
+            grid_image, grid_info = picture_processor.create_grid_on_image(
+                image, grid_width=50
+            )
+            
+            # 2. 找到相交的网格并生成新区域
+            result, contour, cells = picture_processor.find_intersecting_grids_and_create_region(
+                black_region_image, 
+                grid_info
+            )
+            
+            print(f"相交的网格数: {len(cells)}")
+        """
+        # ============================================================
+        # 参数验证
+        # ============================================================
+        if black_region_image is None or grid_info is None:
+            return None, None, None
+        
+        if 'cells' not in grid_info:
+            print("grid_info缺少'cells'信息")
+            return None, None, None
+        
+        try:
+            # ============================================================
+            # 步骤1: 将图像转换为灰度图并二值化
+            # ============================================================
+            gray = cv2.cvtColor(black_region_image, cv2.COLOR_BGR2GRAY)
+            
+            # 二值化：黑色区域（值<128）设为255，其他设为0
+            _, binary = cv2.threshold(gray, 128, 255, cv2.THRESH_BINARY_INV)
+            
+            # ============================================================
+            # 步骤2: 创建输出图像（白色背景）
+            # ============================================================
+            image_height = grid_info['image_height']
+            image_width = grid_info['image_width']
+            result_image = np.ones((image_height, image_width, 3), dtype=np.uint8) * 255
+            
+            # ============================================================
+            # 步骤3: 遍历每个网格，检查是否与黑色区域相交
+            # ============================================================
+            intersecting_cells = []  # 存储有交集的网格索引
+            intersecting_rects = []  # 存储有交集的网格矩形
+            
+            for idx, cell in enumerate(grid_info['cells']):
+                (x1, y1), (x2, y2) = cell
+                
+                # 提取网格区域的二值图像
+                grid_region = binary[y1:y2, x1:x2]
+                
+                # 检查该网格区域是否有黑色像素（值为255）
+                if np.any(grid_region > 0):
+                    # 有交集：记录该网格
+                    intersecting_cells.append(idx)
+                    intersecting_rects.append(((x1, y1), (x2, y2)))
+                    
+                    # 将该网格填充为黑色
+                    cv2.rectangle(result_image, (x1, y1), (x2, y2), (0, 0, 0), -1)
+            
+            # ============================================================
+            # 步骤4: 提取整体轮廓
+            # ============================================================
+            # 将结果图像转换为灰度图
+            result_gray = cv2.cvtColor(result_image, cv2.COLOR_BGR2GRAY)
+            
+            # 二值化
+            _, result_binary = cv2.threshold(result_gray, 128, 255, cv2.THRESH_BINARY_INV)
+            
+            # 查找轮廓
+            contours, _ = cv2.findContours(result_binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            
+            # 找到最大的轮廓（整体轮廓）
+            if len(contours) > 0:
+                # 合并所有轮廓或选择最大的
+                if len(contours) == 1:
+                    contour = contours[0]
+                else:
+                    # 如果有多个轮廓，找到最大的
+                    contour = max(contours, key=cv2.contourArea)
+                
+                # 简化轮廓
+                epsilon = 0.001 * cv2.arcLength(contour, True)
+                contour = cv2.approxPolyDP(contour, epsilon, True)
+                
+                # 转换为标准格式 [(x1, y1), (x2, y2), ...]
+                contour = contour.reshape(-1, 2)
+            else:
+                contour = None
+            
+            return result_image, contour, intersecting_cells
+            
+        except Exception as e:
+            print(f"查找相交网格时出错: {str(e)}")
+            return None, None, None
+
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 

@@ -21,6 +21,7 @@ generate_terrain_var = None # 是否生成地形的复选框变量（True/False�
 terrain_type_var = None    # 地形类型选择的下拉框变量（选项一/选项二）
 bank_processor = None      # 河岸处理器实例对象，用于执行河岸自然化算法
 height_processor = None   # 高度处理器实例对象，用于执行高度处理
+picture_processor = None   # 图片处理器实例对象，用于提取河流边界
 
 # 绘图相关全局变量
 is_drawing = False         # 是否正在绘制
@@ -31,7 +32,7 @@ is_drawing_mode = False    # 是否处于绘制模式
 
 def create_main_window():
     """创建主窗口"""
-    global root, bank_processor, height_processor
+    global root, bank_processor, height_processor, picture_processor
     root = tk.Tk()    #创建一个主对象窗口
     root.title("地形生成器")    #设置窗口标题
     root.geometry("1200x600")    #设置窗口大小
@@ -39,6 +40,9 @@ def create_main_window():
     
     # 初始化河岸处理器
     bank_processor = RiverBankProcessor()    #初始化河岸处理器
+    
+    # 初始化图片处理器
+    picture_processor = PictureProcessor(bank_processor)    #初始化图片处理器
     
     # 初始化高度处理器
     height_processor = HeightProcessor()    #初始化高度处理器
@@ -352,7 +356,7 @@ def create_right_panel(parent):
     # 处理按钮
     def on_process_click():
         """河岸生成按钮点击事件"""
-        global processed_image, original_image
+        global processed_image, original_image, picture_processor
         
         # 检测左侧画框中是否有内容
         if not check_canvas_has_content(image_canvas):
@@ -372,8 +376,8 @@ def create_right_panel(parent):
         # 根据不同的处理方法调用不同的处理函数
         try:
             if method == "noise":
-                # 调用噪声扰动法
-                processed_image = bank_processor.process_with_noise(original_image)
+                # 调用噪声扰动法（传入picture_processor）
+                processed_image = bank_processor.process_with_noise(original_image, picture_processor)
             elif method == "smooth":
                 # 调用贝塞尔平滑法
                 processed_image = bank_processor.process_with_smooth(original_image)
