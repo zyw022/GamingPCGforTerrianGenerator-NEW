@@ -34,7 +34,7 @@ is_drawing_mode = False    # 是否处于绘制模式
 
 def create_main_window():
     """创建主窗口"""
-    global root, bank_processor, picture_processor
+    global root, bank_processor, picture_processor, height_processor
     root = tk.Tk()    #创建一个主对象窗口
     root.title("地形生成器")    #设置窗口标题
     root.geometry("1200x600")    #设置窗口大小
@@ -257,23 +257,46 @@ def create_right_panel(parent):
     )
     terrain_type_combo.pack(side=tk.LEFT)
     
-    # 定义切换地形类型选框启用状态的函数
-    def toggle_terrain_type(enabled):
-        """切换地形类型选框的启用状态和说明显示"""
-        if enabled:
-            terrain_type_combo.config(state="readonly")
-            # 显示地形类型说明
-            terrain_desc_frame.pack(fill=tk.X, padx=10, pady=5)
-        else:
-            terrain_type_combo.config(state="disabled")
-            # 隐藏地形类型说明
-            terrain_desc_frame.pack_forget()
-    
-# 地形生成按钮（放在处理方法和生成地形复选框之间）
+    # 地形生成按钮（需要先定义，以便在toggle_terrain_type中引用）
     def on_terrain_process_click():
-        """地形生成按钮点击事件（占位函数）"""
-        # TODO: 实现地形处理逻辑
-        pass
+        """地形生成按钮点击事件"""
+        global processed_image, height_processor
+        
+        # 检查右侧画布是否有内容
+        if not check_canvas_has_content(result_canvas):
+            messagebox.showwarning("提示", "右侧画框中没有内容，请先点击'河岸生成'")
+            return
+        
+        # 获取右侧画布中的图像
+        canvas_image = get_canvas_image(result_canvas)
+        if canvas_image is None:
+            messagebox.showerror("错误", "无法获取画布图像")
+            return
+        
+        # 获取选择的地形类型
+        terrain_type = terrain_type_var.get()
+        
+        # 根据不同的地形类型调用不同的处理函数
+        try:
+            if terrain_type == "选项一":
+                # 调用地形类型一处理函数
+                result_image = height_processor.process_terrain_type_one(canvas_image)
+            elif terrain_type == "选项二":
+                # 调用地形类型二处理函数
+                result_image = height_processor.process_terrain_type_two(canvas_image)
+            else:
+                # 默认使用类型一
+                result_image = height_processor.process_terrain_type_one(canvas_image)
+            
+            # 显示处理结果
+            if result_image is not None:
+                processed_image = result_image
+                display_image_on_canvas(result_image, result_canvas)
+            else:
+                messagebox.showerror("错误", "地形处理失败")
+                
+        except Exception as e:
+            messagebox.showerror("错误", f"处理地形时出错: {str(e)}")
     
     terrain_process_btn = tk.Button(
         right_controls,
@@ -284,9 +307,27 @@ def create_right_panel(parent):
         fg='white',
         padx=20,
         pady=5,
-        state=tk.NORMAL
+        state=tk.DISABLED  # 初始禁用
     )
     terrain_process_btn.pack(side=tk.LEFT, padx=(0, 10))
+    
+    # 定义切换地形类型选框启用状态的函数
+    def toggle_terrain_type(enabled):
+        """切换地形类型选框、地形生成按钮的启用状态和说明显示"""
+        if enabled:
+            # 启用地形类型下拉框
+            terrain_type_combo.config(state="readonly")
+            # 启用地形生成按钮
+            terrain_process_btn.config(state=tk.NORMAL)
+            # 显示地形类型说明
+            terrain_desc_frame.pack(fill=tk.X, padx=10, pady=5)
+        else:
+            # 禁用地形类型下拉框
+            terrain_type_combo.config(state="disabled")
+            # 禁用地形生成按钮
+            terrain_process_btn.config(state=tk.DISABLED)
+            # 隐藏地形类型说明
+            terrain_desc_frame.pack_forget()
     
     # 处理方法选择
     method_frame = tk.Frame(right_controls, bg='white')
@@ -316,7 +357,7 @@ def create_right_panel(parent):
     
     # 处理按钮
     def on_process_click():
-        """处理按钮点击事件"""
+        """河岸生成按钮点击事件"""
         global processed_image, original_image
         
         # 检测左侧画框中是否有内容
@@ -331,15 +372,38 @@ def create_right_panel(parent):
             # 自动结束绘制模式并生成图片
             finish_drawing_mode()
         
-        # 调用处理函数
-        processed_image = picture_processor.process_image(
-            original_image, 
-            result_canvas, 
-            method_var, 
-            is_drawing_mode, 
-            finish_drawing_mode, 
-            display_image_on_canvas
-        )
+        # 获取选择的处理方法
+        method = method_var.get()
+        
+        # 根据不同的处理方法调用不同的处理函数
+        try:
+            if method == "noise":
+                # 调用噪声扰动法
+                processed_image = bank_processor.process_with_noise(original_image)
+            elif method == "smooth":
+                # 调用贝塞尔平滑法
+                processed_image = bank_processor.process_with_smooth(original_image)
+            elif method == "fractal":
+                # 调用分形细分法
+                processed_image = bank_processor.process_with_fractal(original_image)
+            elif method == "erosion":
+                # 调用侵蚀模拟法
+                processed_image = bank_processor.process_with_erosion(original_image)
+            elif method == "mixed":
+                # 调用混合方法
+                processed_image = bank_processor.process_with_mixed(original_image)
+            else:
+                # 默认使用混合方法
+                processed_image = bank_processor.process_with_mixed(original_image)
+            
+            # 显示处理结果
+            if processed_image is not None:
+                display_image_on_canvas(processed_image, result_canvas)
+            else:
+                messagebox.showerror("错误", "处理失败，请检查输入图像")
+                
+        except Exception as e:
+            messagebox.showerror("错误", f"处理图片时出错: {str(e)}")
     
     process_btn = tk.Button(
         right_controls, 
@@ -410,14 +474,24 @@ def create_right_panel(parent):
     method_desc_frame = tk.Frame(right_frame, bg='white')
     method_desc_frame.pack(fill=tk.X, padx=10, pady=(10, 5))
     
-    # 标题
-    tk.Label(
+    # 方法名称中文映射
+    method_names = {
+        "noise": "噪声扰动",
+        "smooth": "贝塞尔平滑",
+        "fractal": "分形细分",
+        "erosion": "侵蚀模拟",
+        "mixed": "混合方法"
+    }
+    
+    # 标题（显示当前方法）
+    method_title_label = tk.Label(
         method_desc_frame,
-        text="处理方法",
+        text=f"处理方法 - {method_names['mixed']}",
         bg='white',
         fg='black',
         font=('微软雅黑', 10, 'bold')
-    ).pack(padx=5, pady=(5, 2), anchor=tk.W)
+    )
+    method_title_label.pack(padx=5, pady=(5, 2), anchor=tk.W)
     
     # 说明内容
     method_desc_label = tk.Label(
@@ -441,14 +515,15 @@ def create_right_panel(parent):
         "选项二": "生成陡峭崎岖的山地地形，适合表现险峻的自然景观"
     }
     
-    # 标题
-    tk.Label(
+    # 标题（显示当前地形类型）
+    terrain_title_label = tk.Label(
         terrain_desc_frame,
-        text="地形类型",
+        text="地形类型 - 选项一",
         bg='white',
         fg='black',
         font=('微软雅黑', 10, 'bold')
-    ).pack(padx=5, pady=(5, 2), anchor=tk.W)
+    )
+    terrain_title_label.pack(padx=5, pady=(5, 2), anchor=tk.W)
     
     # 说明内容
     terrain_desc_label = tk.Label(
@@ -464,15 +539,21 @@ def create_right_panel(parent):
     
     # 绑定下拉框选择事件，更新说明
     def update_method_description(event=None):
-        """更新处理方法说明"""
+        """更新处理方法说明和标题"""
         method = method_var.get()
         if method in method_descriptions:
+            # 更新标题（显示当前选择的方法）
+            method_title_label.config(text=f"处理方法 - {method_names[method]}")
+            # 更新说明内容
             method_desc_label.config(text=method_descriptions[method])
     
     def update_terrain_description(event=None):
-        """更新地形类型说明"""
+        """更新地形类型说明和标题"""
         terrain_type = terrain_type_var.get()
         if terrain_type in terrain_descriptions:
+            # 更新标题（显示当前选择的地形类型）
+            terrain_title_label.config(text=f"地形类型 - {terrain_type}")
+            # 更新说明内容
             terrain_desc_label.config(text=terrain_descriptions[terrain_type])
     
     method_combo.bind("<<ComboboxSelected>>", update_method_description)
@@ -551,6 +632,38 @@ def check_canvas_has_lines(canvas):
             return True
     return False
 
+def get_canvas_image(canvas_widget):
+    """
+    获取画布中显示的图像内容（直接使用全局变量）
+    ================================================
+    直接返回全局变量中存储的图像，避免截图导致的DPI和坐标问题。
+    这种方法完全准确，且获取的是原始分辨率的图像。
+    
+    参数：
+        canvas_widget: Tkinter Canvas对象（用于检查是否有内容）
+    
+    返回：
+        np.ndarray: OpenCV格式的图像（BGR），如果没有图像则返回None
+    
+    优势：
+        - 完全避免DPI缩放问题
+        - 不受窗口位置影响
+        - 获取原始分辨率图像
+        - 速度快，100%准确
+    """
+    global processed_image
+    
+    # 检查画布是否有内容
+    if not check_canvas_has_content(canvas_widget):
+        return None
+    
+    # 检查全局变量中是否有处理后的图像
+    if processed_image is None:
+        return None
+    
+    # 直接返回全局变量中的图像（原始分辨率）
+    return processed_image
+
 def display_image_on_canvas(image, canvas_widget):
     """在画布中显示图片（动态居中）"""
     # 清除画布
@@ -582,12 +695,12 @@ def display_image_on_canvas(image, canvas_widget):
     canvas_widget.image = photo  # 保持引用
 
 def save_result():
-    """保存处理结果（使用屏幕截图方式）"""
-    global result_canvas
+    """保存处理结果（直接保存图像数据）"""
+    global processed_image
     
-    # 检测结果画布中是否有内容
-    if not check_canvas_has_content(result_canvas):
-        messagebox.showwarning("警告", "没有可保存的结果，请先点击'开始生成'")
+    # 检查是否有处理结果
+    if processed_image is None:
+        messagebox.showwarning("警告", "没有可保存的结果，请先点击'河岸生成'")
         return
     
     file_path = filedialog.asksaveasfilename(
@@ -603,22 +716,12 @@ def save_result():
     
     if file_path:
         try:
-            # 更新所有组件
-            root.update_idletasks()
-            result_canvas.update()
+            # 直接保存processed_image（原始分辨率）
+            cv2.imwrite(file_path, processed_image)
             
-            # 精确定位右侧画框的屏幕位置
-            x = result_canvas.winfo_rootx()
-            y = result_canvas.winfo_rooty()
-            x1 = x + result_canvas.winfo_width()
-            y1 = y + result_canvas.winfo_height()
-            
-            # 截取画框区域的内容
-            screenshot = ImageGrab.grab(bbox=(x, y, x1, y1))
-            
-            # 保存图片
-            screenshot.save(file_path)
-            messagebox.showinfo("成功", f"结果已保存到: {file_path}\n尺寸: {screenshot.size}")
+            # 获取图像尺寸
+            height, width = processed_image.shape[:2]
+            messagebox.showinfo("成功", f"结果已保存到: {file_path}\n尺寸: {width}x{height} 像素")
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 

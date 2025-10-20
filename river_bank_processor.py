@@ -629,116 +629,97 @@ class RiverBankProcessor:
         
         # 返回处理后的两条河岸
         return processed_upper, processed_lower
-
-# ============================================================================
-# 便捷函数（模块级别的快捷接口）
-# ============================================================================
-
-def create_river_bank_processor(**kwargs):
-    """
-    创建河岸处理器实例（工厂函数）
-    ==================================
-    这是一个便捷的工厂函数，用于快速创建并配置 RiverBankProcessor 实例。
-    可以在创建时直接设置自定义参数，无需先创建再配置。
     
-    参数：
-        **kwargs: 任意关键字参数，用于设置处理器的属性
-                  支持的参数包括：
-                  - noise_scale: 噪声缩放因子
-                  - noise_octaves: 噪声八度数
-                  - smoothness: 平滑度
-                  - fractal_iterations: 分形迭代次数
-                  - fractal_randomness: 分形随机性
-                  - erosion_iterations: 侵蚀迭代次数
-                  - erosion_strength: 侵蚀强度
+    # ========================================================================
+    # 图像处理函数（接受图像输入，返回处理后的图像）
+    # ========================================================================
     
-    返回：
-        RiverBankProcessor: 配置好的处理器实例
-    
-    使用示例：
-        ```python
-        # 创建使用默认参数的处理器
-        processor = create_river_bank_processor()
+    def process_with_noise(self, image):
+        """
+        使用噪声扰动法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用噪声扰动算法，
+        返回处理后的图像。
         
-        # 创建自定义参数的处理器
-        processor = create_river_bank_processor(
-            smoothness=0.5,
-            fractal_iterations=4,
-            erosion_strength=0.2
-        )
-        ```
-    
-    优势：
-        - 一行代码完成创建和配置
-        - 代码更简洁、可读性更好
-        - 适合函数式编程风格
-    """
-    processor = RiverBankProcessor()
-    processor.set_parameters(**kwargs)
-    return processor
-
-def naturalize_river_banks(upper_points, lower_points, method='mixed', **kwargs):
-    """
-    自然化河岸的一站式便捷函数
-    ============================
-    这是最高级别的便捷函数，封装了创建处理器、配置参数、处理河岸的
-    全部流程。适合简单场景下的快速使用，无需管理处理器对象。
-    
-    功能说明：
-        1. 自动创建 RiverBankProcessor 实例
-        2. 根据提供的参数配置处理器
-        3. 处理上下两条河岸
-        4. 返回处理结果
-        5. 处理器在函数结束后自动释放
-    
-    参数：
-        upper_points (np.ndarray): 上河岸边界点数组，形状为 (N1, 2)
-        lower_points (np.ndarray): 下河岸边界点数组，形状为 (N2, 2)
-        method (str): 处理方法，默认 'mixed'
-                     可选：'noise', 'smooth', 'fractal', 'erosion', 'mixed'
-        **kwargs: 处理器配置参数（同 create_river_bank_processor）
-    
-    返回：
-        tuple: (processed_upper, processed_lower)
-               处理后的上下河岸点数组
-    
-    使用示例：
-        ```python
-        # 最简单的使用方式（使用所有默认值）
-        upper_natural, lower_natural = naturalize_river_banks(
-            upper_points, 
-            lower_points
-        )
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
         
-        # 指定处理方法
-        upper_natural, lower_natural = naturalize_river_banks(
-            upper_points, 
-            lower_points, 
-            method='smooth'
-        )
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
         
-        # 指定方法和自定义参数
-        upper_natural, lower_natural = naturalize_river_banks(
-            upper_points, 
-            lower_points, 
-            method='mixed',
-            smoothness=0.5,
-            fractal_iterations=4
-        )
-        ```
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
     
-    适用场景：
-        - 脚本式的一次性处理
-        - 不需要重复使用同一处理器的情况
-        - 快速原型开发和测试
-        - 简化的API接口
+    def process_with_smooth(self, image):
+        """
+        使用贝塞尔平滑法处理图像
+        =========================
+        接受右侧画框中的图像，提取河流边界，应用贝塞尔平滑算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
     
-    注意事项：
-        - 每次调用都会创建新的处理器实例
-        - 如果需要多次处理，考虑重用 RiverBankProcessor 实例
-        - 对于批量处理，创建一个处理器实例会更高效
-    """
-    # 创建并配置处理器
-    processor = create_river_bank_processor(**kwargs)
-    # 处理河岸并返回结果
-    return processor.process_river_banks(upper_points, lower_points, method)
+    def process_with_fractal(self, image):
+        """
+        使用分形细分法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用分形细分算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_erosion(self, image):
+        """
+        使用侵蚀模拟法处理图像
+        =======================
+        接受右侧画框中的图像，提取河流边界，应用侵蚀模拟算法，
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
+    
+    def process_with_mixed(self, image):
+        """
+        使用混合方法处理图像
+        =====================
+        接受右侧画框中的图像，提取河流边界，应用混合算法（综合多种方法），
+        返回处理后的图像。
+        
+        参数：
+            image (np.ndarray): 输入图像（OpenCV格式，BGR）
+        
+        返回：
+            np.ndarray: 处理后的图像（OpenCV格式，BGR）
+        
+        TODO: 实现完整的图像处理流程
+        """
+        # 占位实现：直接返回输入图像
+        return image
