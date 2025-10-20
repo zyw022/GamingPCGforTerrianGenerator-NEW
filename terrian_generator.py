@@ -476,11 +476,11 @@ def create_right_panel(parent):
     
     # 方法名称中文映射
     method_names = {
-        "noise": "噪声扰动",
-        "smooth": "贝塞尔平滑",
-        "fractal": "分形细分",
-        "erosion": "侵蚀模拟",
-        "mixed": "混合方法"
+        "noise": "noise：噪声扰动",
+        "smooth": "smooth：贝塞尔平滑",
+        "fractal": "fractal：分形细分",
+        "erosion": "erosion：侵蚀模拟",
+        "mixed": "mixed：混合方法"
     }
     
     # 标题（显示当前方法）
@@ -725,12 +725,81 @@ def save_result():
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 
-def save_base_image():
-    """保存底图（采用图像重生方式）"""
-    global image_canvas
+def get_base_image_from_canvas():
+    """
+    从左侧画布获取底图图像（数据重建方式）
+    =========================================
+    通过重建画布上的所有元素生成图像，支持导入的图片和绘制的线条。
+    
+    返回：
+        np.ndarray: OpenCV格式的图像（BGR），如果失败返回None
+    """
+    global image_canvas, original_image
     
     # 检测画框中是否有内容
     if not check_canvas_has_content(image_canvas):
+        return None
+    
+    try:
+        # 更新画布
+        image_canvas.update()
+        
+        # 获取画布尺寸
+        canvas_width = image_canvas.winfo_width()
+        canvas_height = image_canvas.winfo_height()
+        
+        # 检查是否有绘制的线条
+        has_lines = check_canvas_has_lines(image_canvas)
+        
+        # 如果有导入的图片且没有绘制线条，直接使用original_image
+        if original_image is not None and not has_lines:
+            # 调整尺寸匹配画布
+            base_image = cv2.resize(original_image, (canvas_width, canvas_height))
+            return base_image
+        
+        # 如果有线条或需要合成，重建图像
+        # 创建白色背景图像（或使用导入的图片作为背景）
+        if original_image is not None and has_lines:
+            # 有图片又有线条：使用图片作为背景
+            base_image = cv2.resize(original_image, (canvas_width, canvas_height))
+        else:
+            # 只有线条：使用白色背景
+            base_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
+        
+        # 获取画布上的所有线条并绘制
+        if has_lines:
+            items = image_canvas.find_all()
+            for item in items:
+                if image_canvas.type(item) == "line":
+                    coords = image_canvas.coords(item)
+                    # 获取线条宽度
+                    width_str = image_canvas.itemcget(item, 'width')
+                    width = int(float(width_str)) if width_str else 1
+                    
+                    # 绘制线条的每一段
+                    if len(coords) >= 4:
+                        for i in range(0, len(coords)-2, 2):
+                            x1, y1 = int(coords[i]), int(coords[i+1])
+                            x2, y2 = int(coords[i+2]), int(coords[i+3])
+                            cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
+        
+        return base_image
+        
+    except Exception as e:
+        print(f"获取底图时出错: {str(e)}")
+        return None
+
+def save_base_image():
+    """
+    保存底图（采用图像重建方式）
+    ================================
+    获取左侧画布的底图并保存到文件。
+    支持导入的图片、绘制的线条，或两者的组合。
+    """
+    # 获取底图图像
+    base_image = get_base_image_from_canvas()
+    
+    if base_image is None:
         messagebox.showwarning("提示", "画框中没有内容，请先导入图片或绘制河流")
         return
     
@@ -748,64 +817,12 @@ def save_base_image():
     
     if file_path:
         try:
-            # 更新画布
-            image_canvas.update()
+            # 保存图像
+            cv2.imwrite(file_path, base_image)
             
-            # 获取画布尺寸
-            canvas_width = image_canvas.winfo_width()
-            canvas_height = image_canvas.winfo_height()
-            
-            # 创建白色背景图像
-            base_image = np.ones((canvas_height, canvas_width, 3), dtype=np.uint8) * 255
-            
-            # 获取画布上的所有内容并重建
-            items = image_canvas.find_all()
-            has_lines = False
-            
-            for item in items:
-                item_type = image_canvas.type(item)
-                
-                # 处理线条
-                if item_type == "line":
-                    has_lines = True
-                    coords = image_canvas.coords(item)
-                    # 获取线条宽度
-                    width_str = image_canvas.itemcget(item, 'width')
-                    width = int(float(width_str)) if width_str else 1
-                    
-                    # 绘制线条的每一段
-                    if len(coords) >= 4:
-                        for i in range(0, len(coords)-2, 2):
-                            x1, y1 = int(coords[i]), int(coords[i+1])
-                            x2, y2 = int(coords[i+2]), int(coords[i+3])
-                            cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
-            
-            # 如果有导入的图片且没有绘制线条，使用original_image
-            if original_image is not None and not has_lines:
-                # 调整尺寸匹配画布
-                base_image = cv2.resize(original_image, (canvas_width, canvas_height))
-            elif original_image is not None and has_lines:
-                # 如果既有图片又有线条，先放置图片，再绘制线条
-                resized_original = cv2.resize(original_image, (canvas_width, canvas_height))
-                # 将原始图片作为背景
-                base_image = resized_original.copy()
-                # 重新绘制所有线条到图片上
-                for item in items:
-                    if image_canvas.type(item) == "line":
-                        coords = image_canvas.coords(item)
-                        width_str = image_canvas.itemcget(item, 'width')
-                        width = int(float(width_str)) if width_str else 1
-                        if len(coords) >= 4:
-                            for i in range(0, len(coords)-2, 2):
-                                x1, y1 = int(coords[i]), int(coords[i+1])
-                                x2, y2 = int(coords[i+2]), int(coords[i+3])
-                                cv2.line(base_image, (x1, y1), (x2, y2), (0, 0, 0), width)
-            
-            # 转换为PIL图片并保存
-            pil_image = Image.fromarray(cv2.cvtColor(base_image, cv2.COLOR_BGR2RGB))
-            pil_image.save(file_path)
-            
-            messagebox.showinfo("成功", f"底图已保存到: {file_path}\n尺寸: {pil_image.size}")
+            # 获取图像尺寸
+            height, width = base_image.shape[:2]
+            messagebox.showinfo("成功", f"底图已保存到: {file_path}\n尺寸: {width}x{height} 像素")
         except Exception as e:
             messagebox.showerror("错误", f"保存文件时出错: {str(e)}")
 

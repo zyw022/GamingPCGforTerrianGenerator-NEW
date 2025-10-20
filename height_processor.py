@@ -102,12 +102,3 @@ class HeightProcessor:
         # 3. 应用地形效果
         return image
     
-    def process_terrain_height(self):
-        """
-        通用地形高度处理（占位函数）
-        ============================
-        此函数用于生成和处理地形高度数据。
-        
-        TODO: 实现地形高度生成算法
-        """
-        pass
