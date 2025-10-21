@@ -44,32 +44,51 @@ class PictureProcessor:
             4. 基于中心线将轮廓分成两侧（向量化计算）
         """
         if drawing_image is None:
+            print("错误：输入图像为None")
             return None, None, None
         
         try:
+            print(f"[调试] 输入图像尺寸: {drawing_image.shape}")
+            
             # ============================================================
             # 步骤1: 图像预处理
             # ============================================================
             gray = cv2.cvtColor(drawing_image, cv2.COLOR_BGR2GRAY)
+            print(f"[调试] 灰度图像值范围: {gray.min()} - {gray.max()}")
+            
             _, black_mask = cv2.threshold(gray, self.black_threshold, 255, cv2.THRESH_BINARY_INV)
+            black_pixel_count = np.sum(black_mask > 0)
+            print(f"[调试] 黑色阈值: {self.black_threshold}")
+            print(f"[调试] 二值化后黑色像素数量: {black_pixel_count}")
             
             # 形态学操作，去除噪声
             kernel = np.ones((3, 3), np.uint8)
             black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_CLOSE, kernel)
             black_mask = cv2.morphologyEx(black_mask, cv2.MORPH_OPEN, kernel)
             
+            black_pixel_count_after = np.sum(black_mask > 0)
+            print(f"[调试] 形态学处理后黑色像素数量: {black_pixel_count_after}")
+            
             # ============================================================
             # 步骤2: 提取轮廓
             # ============================================================
             contours, _ = cv2.findContours(black_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             
+            print(f"[调试] 检测到的轮廓数量: {len(contours)}")
+            
             if len(contours) == 0:
+                print("错误：未检测到任何轮廓")
                 return None, None, None
             
             # 找到最大的黑色区域
             largest_contour = max(contours, key=cv2.contourArea)
+            largest_area = cv2.contourArea(largest_contour)
             
-            if cv2.contourArea(largest_contour) < self.min_area:
+            print(f"[调试] 最大轮廓面积: {largest_area}")
+            print(f"[调试] 最小面积阈值: {self.min_area}")
+            
+            if largest_area < self.min_area:
+                print(f"错误：最大轮廓面积({largest_area})小于最小阈值({self.min_area})")
                 return None, None, None
             
             # 转换轮廓为标准格式（降采样减少点数）
@@ -78,43 +97,23 @@ class PictureProcessor:
             contour_points = approx_contour.reshape(-1, 2)
             
             # ============================================================
-            # 步骤3: 快速提取中心线（改进版：确保单一连续路径）
+            # 步骤3: 快速提取中心线（使用距离变换）
             # ============================================================
-            # 方法：使用轮廓的中轴线采样
-            # 获取边界框
-            x, y, w, h = cv2.boundingRect(largest_contour)
+            # 距离变换：计算每个前景点到最近边界的距离
+            dist_transform = cv2.distanceTransform(black_mask, cv2.DIST_L2, 5)
             
-            # 判断河流主方向（水平 vs 垂直）
-            is_horizontal = w > h
+            # 找到距离变换的局部最大值（脊线 = 中心线）
+            # 使用形态学膨胀找局部最大值
+            kernel_ridge = np.ones((3, 3), np.uint8)
+            dilated = cv2.dilate(dist_transform, kernel_ridge)
             
-            center_line = []
+            # 局部最大值点就是中心线
+            ridge_mask = (dist_transform == dilated) & (dist_transform > 0)
             
-            if is_horizontal:
-                # 水平河流：逐列采样中心点
-                sample_step = max(1, w // 100)  # 最多100个采样点
-                for col in range(x, x + w, sample_step):
-                    # 提取当前列的黑色像素
-                    column_mask = black_mask[:, col]
-                    black_pixels = np.where(column_mask > 0)[0]
-                    
-                    if len(black_pixels) > 0:
-                        # 中心点 = 上下边界的中点
-                        center_y = (black_pixels[0] + black_pixels[-1]) // 2
-                        center_line.append([col, center_y])
-            else:
-                # 垂直河流：逐行采样中心点
-                sample_step = max(1, h // 100)  # 最多100个采样点
-                for row in range(y, y + h, sample_step):
-                    # 提取当前行的黑色像素
-                    row_mask = black_mask[row, :]
-                    black_pixels = np.where(row_mask > 0)[0]
-                    
-                    if len(black_pixels) > 0:
-                        # 中心点 = 左右边界的中点
-                        center_x = (black_pixels[0] + black_pixels[-1]) // 2
-                        center_line.append([center_x, row])
+            # 提取中心线点
+            center_points_yx = np.column_stack(np.where(ridge_mask))
             
-            if len(center_line) == 0:
+            if len(center_points_yx) == 0:
                 # 中心线提取失败，使用质心
                 M = cv2.moments(black_mask)
                 if M["m00"] != 0:
@@ -248,11 +247,11 @@ class PictureProcessor:
         
         return tangents
     
-    def smooth_centerline_bezier(self, center_line, bezier_degree=3, num_points=100):
+    def smooth_centerline_bezier(self, center_line, bezier_degree=3, num_points=100, segment_size=15):
         """
-        使用贝塞尔曲线平滑中心线
+        使用分段贝塞尔曲线平滑中心线
         ==========================
-        通过贝塞尔曲线拟合中心线，生成平滑的曲线。
+        通过分段贝塞尔曲线拟合中心线，生成平滑的曲线，同时保留原始形状特征。
         
         Args:
             center_line: 输入中心线点数组 [(x1, y1), (x2, y2), ...], shape=(N, 2)
@@ -261,50 +260,104 @@ class PictureProcessor:
                 - 2: 二次贝塞尔（轻度平滑）
                 - 3: 三次贝塞尔（中度平滑，推荐）
                 - 4-6: 高次贝塞尔（强烈平滑）
-                - 值越大，曲线越平滑，但可能偏离原始路径
-            num_points (int): 输出曲线的采样点数，默认100
-                - 值越大，曲线越精细
+            num_points (int): 每段输出曲线的采样点数，默认100
+            segment_size (int): 每段使用的原始点数，默认15
+                - 值越小，越接近原始形状
+                - 值越大，平滑效果越强
         
         Returns:
-            np.ndarray: 平滑后的中心线点数组，shape=(num_points, 2)
+            np.ndarray: 平滑后的中心线点数组
         """
         if center_line is None or len(center_line) < 2:
             return center_line
         
         try:
-            # 如果点数太少，直接返回
-            if len(center_line) < bezier_degree + 1:
-                bezier_degree = len(center_line) - 1
-            
-            # 选择控制点（均匀采样）
             n = len(center_line)
-            num_control_points = bezier_degree + 1
             
-            if n <= num_control_points:
-                control_indices = np.arange(n)
-            else:
-                control_indices = np.linspace(0, n - 1, num_control_points, dtype=int)
-            
-            control_points = center_line[control_indices]
-            
-            # 计算贝塞尔曲线
-            t_values = np.linspace(0, 1, num_points)
-            smoothed_line = []
-            
-            for t in t_values:
-                # 使用德卡斯特里奥算法计算贝塞尔曲线上的点
-                temp_points = control_points.copy().astype(np.float64)
+            # 如果点数太少，使用单段贝塞尔曲线
+            if n <= segment_size:
+                # 使用所有点作为控制点（但限制最大控制点数）
+                max_control_points = min(n, 12)  # 限制最多12个控制点避免过拟合
+                if n > max_control_points:
+                    control_indices = np.linspace(0, n - 1, max_control_points, dtype=int)
+                    control_points = center_line[control_indices]
+                else:
+                    control_points = center_line
                 
-                for r in range(1, bezier_degree + 1):
-                    for i in range(bezier_degree + 1 - r):
-                        temp_points[i] = (1 - t) * temp_points[i] + t * temp_points[i + 1]
+                # 计算单段贝塞尔曲线
+                t_values = np.linspace(0, 1, num_points)
+                smoothed_line = []
+                degree = len(control_points) - 1
                 
-                smoothed_line.append(temp_points[0])
+                for t in t_values:
+                    temp_points = control_points.copy().astype(np.float64)
+                    for r in range(1, degree + 1):
+                        for i in range(degree + 1 - r):
+                            temp_points[i] = (1 - t) * temp_points[i] + t * temp_points[i + 1]
+                    smoothed_line.append(temp_points[0])
+                
+                return np.array(smoothed_line, dtype=np.int32)
             
-            return np.array(smoothed_line, dtype=np.int32)
+            # 分段处理
+            smoothed_segments = []
+            step_size = max(segment_size // 2, 1)  # 重叠处理避免不连续
+            
+            for i in range(0, n, step_size):
+                end_idx = min(i + segment_size, n)
+                segment = center_line[i:end_idx]
+                
+                if len(segment) < bezier_degree + 1:
+                    # 如果段太短，直接添加
+                    if i == 0 or len(smoothed_segments) == 0:
+                        smoothed_segments.append(segment)
+                    continue
+                
+                # 为每段选择控制点
+                seg_len = len(segment)
+                num_control_points = min(seg_len, bezier_degree + 3)  # 每段使用更多控制点
+                
+                if seg_len <= num_control_points:
+                    control_points = segment
+                else:
+                    control_indices = np.linspace(0, seg_len - 1, num_control_points, dtype=int)
+                    control_points = segment[control_indices]
+                
+                # 计算该段的贝塞尔曲线
+                points_per_segment = max(num_points // (n // step_size + 1), 10)
+                t_values = np.linspace(0, 1, points_per_segment)
+                segment_smoothed = []
+                degree = len(control_points) - 1
+                
+                for t in t_values:
+                    temp_points = control_points.copy().astype(np.float64)
+                    for r in range(1, degree + 1):
+                        for i_inner in range(degree + 1 - r):
+                            temp_points[i_inner] = (1 - t) * temp_points[i_inner] + t * temp_points[i_inner + 1]
+                    segment_smoothed.append(temp_points[0])
+                
+                smoothed_segments.append(np.array(segment_smoothed))
+            
+            # 合并所有段
+            if len(smoothed_segments) == 0:
+                return center_line
+            
+            result = smoothed_segments[0]
+            for seg in smoothed_segments[1:]:
+                # 避免重复点
+                if len(result) > 0 and len(seg) > 0:
+                    if np.array_equal(result[-1], seg[0]):
+                        result = np.vstack([result, seg[1:]])
+                    else:
+                        result = np.vstack([result, seg])
+                else:
+                    result = np.vstack([result, seg])
+            
+            return np.array(result, dtype=np.int32)
             
         except Exception as e:
             print(f"贝塞尔曲线平滑失败: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return center_line
     
     def smooth_centerline_cubic_spline(self, center_line, smoothing_factor=0, num_points=100):

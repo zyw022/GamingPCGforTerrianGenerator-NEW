@@ -54,11 +54,11 @@ class RiverBankProcessor:
                            num_mid_points=2,           # 中心线扰动：内部控制点数量
                            min_segment_length=50,      # 中心线扰动：最小线段长度（像素）
                            max_segment_length=200,     # 中心线扰动：最大线段长度（像素）
-                           segment_uniformity=0.5,     # 中心线扰动：线段均匀度[0,1]
+                           segment_uniformity=0.6,     # 中心线扰动：线段均匀度[0,1]
                            offset_min=-30,             # 中心线扰动：法线偏移最小值（像素）
-                           offset_max=60,              # 中心线扰动：法线偏移最大值（像素）
+                           offset_max=50,              # 中心线扰动：法线偏移最大值（像素）
                            distance_weight=1.0,        # 边界重生成：距离加权系数（河流宽度倍数）
-                           grid_width=10):             # 网格化：网格宽度（像素）
+                           grid_width=5):             # 网格化：网格宽度（像素）
         """
         使用噪声扰动法处理图像（完整流程）
         ====================================
@@ -201,41 +201,71 @@ class RiverBankProcessor:
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
         """
-        if image is None or picture_processor is None:
+        if image is None:
+            print("错误：输入图像为空")
+            return image
+        
+        if picture_processor is None:
+            print("错误：需要提供picture_processor实例")
             return image
         
         try:
+            print("=" * 60)
+            print("开始提取边界与中心线")
+            print("=" * 60)
+            
             # 提取河流边界
+            print("\n[步骤1/2] 提取河流边界...")
             upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
             
             # 检查提取结果（只需要upper_boundary和center_line不为None即可）
             if upper_boundary is None or center_line is None:
+                print("错误：未能提取到河流边界")
+                print(f"  - 上边界: {'存在' if upper_boundary is not None else '不存在'}")
+                print(f"  - 中心线: {'存在' if center_line is not None else '不存在'}")
+                print(f"  - 下边界: {'存在' if lower_boundary is not None else '不存在'}")
                 return image
             
+            print(f"✓ 成功提取边界")
+            print(f"  - 上边界点数: {len(upper_boundary)}")
+            print(f"  - 中心线点数: {len(center_line)}")
+            print(f"  - 下边界点数: {len(lower_boundary) if lower_boundary is not None else 0}")
+            
             # 创建白色背景
+            print("\n[步骤2/2] 绘制边界与中心线...")
             output_image = np.ones_like(image) * 255
             
             # 绘制上边界（一侧边界，蓝色）
             if len(upper_boundary) > 1:
                 for i in range(len(upper_boundary) - 1):
                     cv2.line(output_image, tuple(upper_boundary[i]), tuple(upper_boundary[i+1]), (255, 0, 0), 2)
+                print(f"✓ 绘制上边界（蓝色）")
             
             # 绘制下边界（另一侧边界，红色）
             if lower_boundary is not None and len(lower_boundary) > 1:
                 for i in range(len(lower_boundary) - 1):
                     cv2.line(output_image, tuple(lower_boundary[i]), tuple(lower_boundary[i+1]), (0, 0, 255), 2)
+                print(f"✓ 绘制下边界（红色）")
             
             # 绘制中心线（绿色）
             if len(center_line) > 1:
                 for i in range(len(center_line) - 1):
                     cv2.line(output_image, tuple(center_line[i]), tuple(center_line[i+1]), (0, 255, 0), 2)
+                print(f"✓ 绘制中心线（绿色）")
+            
+            print("\n" + "=" * 60)
+            print("处理完成")
+            print("=" * 60)
             
             return output_image
             
         except Exception as e:
+            print(f"\n错误：处理过程中发生异常: {str(e)}")
+            import traceback
+            traceback.print_exc()
             return image
     
-    def process_with_bezier(self, image, picture_processor=None, bezier_degree=3, num_points=100, 
+    def process_with_bezier(self, image, picture_processor=None, bezier_degree=2, num_points=100, 
                             distance_weight=1.0, grid_width=10):
         """
         像素-贝塞尔曲线
