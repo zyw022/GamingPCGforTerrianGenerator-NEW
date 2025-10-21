@@ -536,7 +536,7 @@ class RiverBankProcessor:
     def process_with_moving_average(self, image, picture_processor=None, window_size=5,
                                    distance_weight=1.0, grid_width=10,
                                    num_mid_points=3, min_segment_length=50, max_segment_length=200,
-                                   segment_uniformity=0.5, offset_min=50, offset_max=100):
+                                   segment_uniformity=0.5, offset_min=-50, offset_max=50):
         """
         像素-移动平均
         ==============
@@ -683,7 +683,7 @@ class RiverBankProcessor:
     def process_with_gaussian(self, image, picture_processor=None, sigma=2.0,
                              distance_weight=1.0, grid_width=10,
                              num_mid_points=3, min_segment_length=50, max_segment_length=200,
-                             segment_uniformity=0.5, offset_min=50, offset_max=100):
+                             segment_uniformity=0.5, offset_min=-50, offset_max=50):
         """
         像素-高斯滤波
         ==============

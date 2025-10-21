@@ -1416,6 +1416,8 @@ class PictureProcessor:
             print(f"查找相交网格时出错: {str(e)}")
             return None, None, None
 
+"done"
+
     
 
 

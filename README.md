@@ -75,3 +75,5 @@ result = extract_blue_boundaries('input.jpg', 'output.jpg')
 - 输出图片保持与输入图片相同的尺寸和比例
 - 支持常见的图片格式（jpg, png, bmp等）
 - 图形界面版本提供更好的用户体验和实时预览
+
+"done"
