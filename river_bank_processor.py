@@ -52,7 +52,7 @@ class RiverBankProcessor:
                            image,                      # 输入图像（finish_drawing_mode获得的左侧图像）
                            picture_processor=None,     # 图片处理器实例（必需）
                            num_mid_points=2,           # 中心线扰动：内部控制点数量
-                           min_segment_length=50,      # 中心线扰动：最小线段长度（像素）
+                           min_segment_length=120,      # 中心线扰动：最小线段长度（像素）
                            max_segment_length=200,     # 中心线扰动：最大线段长度（像素）
                            segment_uniformity=0.6,     # 中心线扰动：线段均匀度[0,1]
                            offset_min=-30,             # 中心线扰动：法线偏移最小值（像素）
@@ -236,7 +236,9 @@ class RiverBankProcessor:
             return image
     
     def process_with_bezier(self, image, picture_processor=None, bezier_degree=2, num_points=100, 
-                            distance_weight=1.0, grid_width=10):
+                            distance_weight=1.0, grid_width=10,
+                            num_mid_points=3, min_segment_length=50, max_segment_length=200,
+                            segment_uniformity=0.5, offset_min=50, offset_max=100):
         """
         像素-贝塞尔曲线
         ================
@@ -249,6 +251,14 @@ class RiverBankProcessor:
             num_points (int): 输出曲线采样点数，默认100
             distance_weight (float): 距离加权系数，默认1.0
             grid_width (int): 网格宽度（像素），默认10
+            
+            # 扰动中心线参数（新增）
+            num_mid_points (int): 内部控制点数量，默认3
+            min_segment_length (int): 最小线段长度，默认50
+            max_segment_length (int): 最大线段长度，默认200
+            segment_uniformity (float): 线段均匀度[0,1]，默认0.5
+            offset_min (float): 法线偏移最小值，默认-30
+            offset_max (float): 法线偏移最大值，默认30
         
         返回：
             np.ndarray: 处理后的图像（OpenCV格式，BGR）
@@ -257,23 +267,59 @@ class RiverBankProcessor:
             return image
         
         try:
+            print("=" * 60)
+            print("开始贝塞尔曲线处理")
+            print("=" * 60)
+            
             # 步骤1: 提取河流边界
+            print("\n[步骤1/5] 提取河流边界...")
             upper_boundary, center_line, lower_boundary = picture_processor.extract_river_boundaries(image)
             
             if upper_boundary is None or center_line is None or lower_boundary is None:
+                print("错误：边界提取失败")
                 return image
             
-            # 步骤2: 使用贝塞尔曲线平滑中心线
-            smoothed_center_line = picture_processor.smooth_centerline_bezier(
+            print(f"✓ 边界提取成功")
+            print(f"  - 原始中心线点数: {len(center_line)}")
+            
+            # 步骤1.5: 扰动中心线（新增步骤）
+            print("\n[步骤1.5/5] 扰动中心线...")
+            perturbed_center_line = picture_processor.perturb_centerline_with_normal(
                 center_line,
+                num_mid_points=num_mid_points,
+                min_segment_length=min_segment_length,
+                max_segment_length=max_segment_length,
+                segment_uniformity=segment_uniformity,
+                offset_min=offset_min,
+                offset_max=offset_max
+            )
+            
+            if perturbed_center_line is None or len(perturbed_center_line) < 2:
+                print("警告：中心线扰动失败，使用原始中心线")
+                perturbed_center_line = center_line
+            else:
+                print(f"✓ 中心线扰动成功")
+                print(f"  - 扰动后中心线点数: {len(perturbed_center_line)}")
+                print(f"  - 内部控制点数量: {num_mid_points}")
+                print(f"  - 法线偏移范围: [{offset_min}, {offset_max}]")
+            
+            # 步骤2: 使用贝塞尔曲线平滑扰动后的中心线
+            print("\n[步骤2/5] 使用贝塞尔曲线平滑中心线...")
+            smoothed_center_line = picture_processor.smooth_centerline_bezier(
+                perturbed_center_line,  # 使用扰动后的中心线
                 bezier_degree=bezier_degree,
                 num_points=num_points
             )
             
             if smoothed_center_line is None or len(smoothed_center_line) < 2:
+                print("错误：中心线平滑失败")
                 return image
             
+            print(f"✓ 中心线平滑成功")
+            print(f"  - 平滑后中心线点数: {len(smoothed_center_line)}")
+            
             # 步骤3: 根据平滑后的中心线重新生成上下边界
+            print("\n[步骤3/5] 根据平滑中心线重新生成上下边界...")
             new_upper_boundary, new_lower_boundary = picture_processor.regenerate_boundaries_from_perturbed_center(
                 upper_boundary,
                 center_line,
@@ -283,9 +329,15 @@ class RiverBankProcessor:
             )
             
             if new_upper_boundary is None or new_lower_boundary is None:
+                print("错误：边界重新生成失败")
                 return image
             
+            print(f"✓ 边界重新生成成功")
+            print(f"  - 新上边界点数: {len(new_upper_boundary)}")
+            print(f"  - 新下边界点数: {len(new_lower_boundary)}")
+            
             # 步骤4: 生成黑色河流区域
+            print("\n[步骤4/5] 生成河流区域...")
             black_region_image = picture_processor.generate_river_region_from_boundaries(
                 new_upper_boundary,
                 new_lower_boundary,
@@ -294,15 +346,20 @@ class RiverBankProcessor:
             )
             
             if black_region_image is None:
+                print("错误：河流区域生成失败")
                 return image
             
+            print(f"✓ 河流区域生成成功")
+            
             # 步骤5: 创建网格
+            print("\n[步骤5/5] 创建网格并生成最终区域...")
             grid_image, grid_info = picture_processor.create_grid_on_image(
                 black_region_image,
                 grid_width=grid_width
             )
             
             if grid_image is None or grid_info is None:
+                print("警告：网格创建失败，返回河流区域")
                 return black_region_image
             
             # 步骤6: 找到相交网格并生成最终区域
@@ -312,11 +369,19 @@ class RiverBankProcessor:
             )
             
             if result_image is None:
+                print("警告：最终区域生成失败，返回河流区域")
                 return black_region_image
+            
+            print(f"✓ 最终区域生成成功")
+            print(f"  - 相交网格数: {len(intersecting_cells) if intersecting_cells else 0}")
+            print("=" * 60)
             
             return result_image
             
         except Exception as e:
+            print(f"错误：贝塞尔曲线处理失败 - {str(e)}")
+            import traceback
+            traceback.print_exc()
             return image
     
     def process_with_cubic_spline(self, image, picture_processor=None, smoothing_factor=0, num_points=100,
