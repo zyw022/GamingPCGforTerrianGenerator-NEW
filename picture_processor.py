@@ -97,43 +97,61 @@ class PictureProcessor:
             contour_points = approx_contour.reshape(-1, 2)
             
             # ============================================================
-            # 步骤3: 快速提取中心线（使用距离变换）
+            # 步骤3: 获取边界框和判断方向
             # ============================================================
-            # 距离变换：计算每个前景点到最近边界的距离
-            dist_transform = cv2.distanceTransform(black_mask, cv2.DIST_L2, 5)
+            # 获取黑色区域的边界框
+            x, y, w, h = cv2.boundingRect(largest_contour)
+            print(f"[调试] 边界框: x={x}, y={y}, w={w}, h={h}")
             
-            # 找到距离变换的局部最大值（脊线 = 中心线）
-            # 使用形态学膨胀找局部最大值
-            kernel_ridge = np.ones((3, 3), np.uint8)
-            dilated = cv2.dilate(dist_transform, kernel_ridge)
+            # 判断河流方向（水平 vs 垂直）
+            is_horizontal = w > h
+            print(f"[调试] 河流方向: {'水平' if is_horizontal else '垂直'}")
             
-            # 局部最大值点就是中心线
-            ridge_mask = (dist_transform == dilated) & (dist_transform > 0)
+            # ============================================================
+            # 步骤4: 提取中心线（直接采样法，确保连续性）
+            # ============================================================
+            center_line = []
             
-            # 提取中心线点
-            center_points_yx = np.column_stack(np.where(ridge_mask))
-            
-            if len(center_points_yx) == 0:
-                # 中心线提取失败，使用质心
-                M = cv2.moments(black_mask)
-                if M["m00"] != 0:
-                    cx = int(M["m10"] / M["m00"])
-                    cy = int(M["m01"] / M["m00"])
-                    center_line = np.array([[cx, cy]])
-                else:
-                    return None, None, None
+            if is_horizontal:
+                # 水平河流：逐列采样中心点
+                sample_step = max(1, w // 500)  # 每500列采样一次（更密集）
+                for col in range(x, x + w, sample_step):
+                    column_mask = black_mask[:, col]
+                    black_pixels = np.where(column_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 中心点 = (最小y + 最大y) / 2
+                        center_y = (black_pixels[0] + black_pixels[-1]) // 2
+                        center_line.append([col, center_y])
             else:
-                center_line = np.array(center_line, dtype=np.int32)
+                # 垂直河流：逐行采样中心点
+                sample_step = max(1, h // 500)
+                for row in range(y, y + h, sample_step):
+                    row_mask = black_mask[row, :]
+                    black_pixels = np.where(row_mask > 0)[0]
+                    
+                    if len(black_pixels) > 0:
+                        # 中心点 = (最小x + 最大x) / 2
+                        center_x = (black_pixels[0] + black_pixels[-1]) // 2
+                        center_line.append([center_x, row])
+            
+            center_line = np.array(center_line, dtype=np.int32) if len(center_line) > 0 else None
+            
+            if center_line is None or len(center_line) == 0:
+                print("错误：未能提取到中心线")
+                return None, None, None
+            
+            print(f"[调试] 中心线点数: {len(center_line)}")
             
             # ============================================================
-            # 步骤4: 直接采样边界（确保连续性）
+            # 步骤5: 直接采样边界（确保连续性）
             # ============================================================
             upper_boundary = []
             lower_boundary = []
             
             if is_horizontal:
-                # 水平河流：逐列采样上下边界
-                sample_step = max(1, w // 100)  # 与中心线采样一致
+                # 水平河流：逐列采样上下边界（与中心线采样一致）
+                sample_step = max(1, w // 500)  # 与中心线采样密度一致
                 for col in range(x, x + w, sample_step):
                     column_mask = black_mask[:, col]
                     black_pixels = np.where(column_mask > 0)[0]
@@ -144,8 +162,8 @@ class PictureProcessor:
                         # 下边界 = 最大y
                         lower_boundary.append([col, black_pixels[-1]])
             else:
-                # 垂直河流：逐行采样左右边界
-                sample_step = max(1, h // 100)
+                # 垂直河流：逐行采样左右边界（与中心线采样一致）
+                sample_step = max(1, h // 500)  # 与中心线采样密度一致
                 for row in range(y, y + h, sample_step):
                     row_mask = black_mask[row, :]
                     black_pixels = np.where(row_mask > 0)[0]
@@ -159,6 +177,10 @@ class PictureProcessor:
             # 转换为numpy数组
             upper_boundary = np.array(upper_boundary, dtype=np.int32) if len(upper_boundary) > 0 else None
             lower_boundary = np.array(lower_boundary, dtype=np.int32) if len(lower_boundary) > 0 else None
+            
+            print(f"[调试] 上边界点数: {len(upper_boundary) if upper_boundary is not None else 0}")
+            print(f"[调试] 下边界点数: {len(lower_boundary) if lower_boundary is not None else 0}")
+            print("=" * 60)
             
             return upper_boundary, center_line, lower_boundary
             
