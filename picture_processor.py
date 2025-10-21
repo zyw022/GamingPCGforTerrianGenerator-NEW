@@ -441,7 +441,7 @@ class PictureProcessor:
             print(f"三次样条平滑失败: {str(e)}")
             return center_line
     
-    def smooth_centerline_moving_average(self, center_line, window_size=5):
+    def smooth_centerline_moving_average(self, center_line, window_size=5, fix_endpoints=True):
         """
         使用移动平均平滑中心线
         ======================
@@ -456,6 +456,9 @@ class PictureProcessor:
                 - 3: 轻度平滑
                 - 5-7: 中度平滑（推荐）
                 - 9-15: 强烈平滑
+            fix_endpoints (bool): 是否固定端点，默认True
+                - True: 保持起点和终点位置不变，从端点到中间平滑过渡
+                - False: 对所有点（包括端点）进行平滑处理
         
         Returns:
             np.ndarray: 平滑后的中心线点数组，shape与输入相同
@@ -476,6 +479,7 @@ class PictureProcessor:
             n = len(center_line)
             smoothed_line = np.zeros_like(center_line, dtype=np.float64)
             
+            # 第一步：对所有点进行移动平均计算
             for i in range(n):
                 # 确定窗口范围
                 start = max(0, i - half_window)
@@ -484,13 +488,41 @@ class PictureProcessor:
                 # 计算窗口内的平均值
                 smoothed_line[i] = np.mean(center_line[start:end], axis=0)
             
+            # 第二步：如果启用端点固定，进行特殊处理
+            if fix_endpoints and n > 2:
+                # 1. 固定起点和终点
+                smoothed_line[0] = center_line[0].astype(np.float64)
+                smoothed_line[-1] = center_line[-1].astype(np.float64)
+                
+                # 2. 在端点附近创建平滑过渡区域
+                # 过渡区域长度 = half_window
+                transition_length = half_window
+                
+                # 起点过渡区域：从起点到第 transition_length 个点
+                for i in range(1, min(transition_length + 1, n - 1)):
+                    # 计算过渡权重：距离起点越近，原始点权重越大
+                    # weight: 从 1.0 (完全保留原始) 渐变到 0.0 (完全使用平滑值)
+                    weight = 1.0 - (i / transition_length)
+                    # 线性插值：混合原始点和平滑点
+                    smoothed_line[i] = (weight * center_line[i] + 
+                                       (1 - weight) * smoothed_line[i])
+                
+                # 终点过渡区域：从倒数第 transition_length 个点到终点
+                for i in range(max(n - transition_length - 1, 1), n - 1):
+                    # 计算过渡权重：距离终点越近，原始点权重越大
+                    distance_from_end = n - 1 - i
+                    weight = 1.0 - (distance_from_end / transition_length)
+                    # 线性插值：混合原始点和平滑点
+                    smoothed_line[i] = (weight * center_line[i] + 
+                                       (1 - weight) * smoothed_line[i])
+            
             return smoothed_line.astype(np.int32)
             
         except Exception as e:
             print(f"移动平均平滑失败: {str(e)}")
             return center_line
     
-    def smooth_centerline_gaussian(self, center_line, sigma=2.0):
+    def smooth_centerline_gaussian(self, center_line, sigma=2.0, fix_endpoints=True):
         """
         使用高斯滤波平滑中心线
         ======================
@@ -504,6 +536,9 @@ class PictureProcessor:
                 - 0.5-1.0: 轻度平滑
                 - 1.5-2.5: 中度平滑（推荐）
                 - 3.0-5.0: 强烈平滑
+            fix_endpoints (bool): 是否固定端点，默认True
+                - True: 保持起点和终点位置不变，从端点到中间平滑过渡
+                - False: 对所有点（包括端点）进行平滑处理
         
         Returns:
             np.ndarray: 平滑后的中心线点数组，shape与输入相同
@@ -532,6 +567,7 @@ class PictureProcessor:
             
             smoothed_line = np.zeros_like(center_line, dtype=np.float64)
             
+            # 第一步：对所有点进行高斯滤波计算
             for i in range(n):
                 # 确定窗口范围
                 start = max(0, i - half_kernel)
@@ -550,6 +586,34 @@ class PictureProcessor:
                 
                 # 加权平均
                 smoothed_line[i] = np.sum(window_points * window_kernel[:, np.newaxis], axis=0)
+            
+            # 第二步：如果启用端点固定，进行特殊处理
+            if fix_endpoints and n > 2:
+                # 1. 固定起点和终点
+                smoothed_line[0] = center_line[0].astype(np.float64)
+                smoothed_line[-1] = center_line[-1].astype(np.float64)
+                
+                # 2. 在端点附近创建平滑过渡区域
+                # 过渡区域长度 = half_kernel
+                transition_length = half_kernel
+                
+                # 起点过渡区域：从起点到第 transition_length 个点
+                for i in range(1, min(transition_length + 1, n - 1)):
+                    # 计算过渡权重：距离起点越近，原始点权重越大
+                    # weight: 从 1.0 (完全保留原始) 渐变到 0.0 (完全使用平滑值)
+                    weight = 1.0 - (i / transition_length)
+                    # 线性插值：混合原始点和平滑点
+                    smoothed_line[i] = (weight * center_line[i] + 
+                                       (1 - weight) * smoothed_line[i])
+                
+                # 终点过渡区域：从倒数第 transition_length 个点到终点
+                for i in range(max(n - transition_length - 1, 1), n - 1):
+                    # 计算过渡权重：距离终点越近，原始点权重越大
+                    distance_from_end = n - 1 - i
+                    weight = 1.0 - (distance_from_end / transition_length)
+                    # 线性插值：混合原始点和平滑点
+                    smoothed_line[i] = (weight * center_line[i] + 
+                                       (1 - weight) * smoothed_line[i])
             
             return smoothed_line.astype(np.int32)
             
